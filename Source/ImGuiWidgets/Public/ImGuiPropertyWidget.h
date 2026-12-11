@@ -1,0 +1,164 @@
+// Copyright 2026 Amit Kumar Mehar. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "UObject/Object.h"
+#include "UObject/UnrealType.h"
+#include "Containers/AnsiString.h"
+
+struct FSlateColor;
+struct FImGuiTickContext;
+struct FImGuiPropertyWidget;
+
+namespace FImGui
+{
+	constexpr float PropertyWidget_DefaultRowHeight = 27.f;
+	constexpr float PropertyWidget_AssetPropertyRowHeight = 64.f;
+
+	FORCEINLINE bool IsStaticArrayProperty(TNonNullPtr<const FProperty> Property)
+	{
+		return Property->ArrayDim != 1;
+	}
+	FORCEINLINE bool IsArrayProperty(TNonNullPtr<const FProperty> Property)
+	{
+		return Property->IsA(FArrayProperty::StaticClass());
+	}
+	FORCEINLINE bool IsSetProperty(TNonNullPtr<const FProperty> Property)
+	{
+		return Property->IsA(FSetProperty::StaticClass());
+	}
+	FORCEINLINE bool IsMapProperty(TNonNullPtr<const FProperty> Property)
+	{
+		return Property->IsA(FMapProperty::StaticClass());
+	}
+	FORCEINLINE bool IsStructProperty(TNonNullPtr<const FProperty> Property)
+	{
+		return Property->IsA(FStructProperty::StaticClass());
+	}
+	FORCEINLINE bool IsAssetProperty(TNonNullPtr<const FProperty> Property)
+	{
+		// TODO: handle inline edit meta
+		if (Property->IsA(FClassProperty::StaticClass()))
+		{
+			return false;
+		}
+
+		return Property->IsA(FObjectPropertyBase::StaticClass());
+	}
+	FORCEINLINE bool IsPropertyIdentical(TNonNullPtr<const FProperty> Property, void* PropertyContainer, const void* PropertyContainer_CDO, int32 ArrayIndex)
+	{
+		if (PropertyContainer && PropertyContainer_CDO)
+		{
+			if (Property->Identical_InContainer(PropertyContainer, PropertyContainer_CDO, FMath::Max(0, ArrayIndex)))
+			{
+				return true;
+			}
+		}
+		else if (PropertyContainer == nullptr && PropertyContainer_CDO == nullptr)
+		{
+			return true;
+		}
+
+		return false;
+	}
+	FORCEINLINE void ResetProperty(TNonNullPtr<const FProperty> Property, void* PropertyContainer, const void* PropertyContainer_CDO, int32 ArrayIndex)
+	{
+		if (PropertyContainer_CDO)
+		{
+			if (IsStaticArrayProperty(Property) && ArrayIndex != INDEX_NONE)
+				Property->CopySingleValue(Property->ContainerPtrToValuePtr<void>(PropertyContainer, ArrayIndex), Property->ContainerPtrToValuePtr<void>(PropertyContainer_CDO, ArrayIndex));
+			else
+				Property->CopyCompleteValue_InContainer(PropertyContainer, PropertyContainer_CDO);
+		}
+		else
+		{
+			Property->ClearValue_InContainer(PropertyContainer, FMath::Max(0, ArrayIndex));
+		}
+	}
+	IMGUIWIDGETS_API float PropertyWidget_GetDesiredRowHeight(TNonNullPtr<const FProperty> Property);
+
+	IMGUIWIDGETS_API bool DoesPropertySupportComboWidget(const FProperty* Property);
+	IMGUIWIDGETS_API bool PropertyComboWidget(FImGuiTickContext* Context, UObject* Object, const FProperty* Property, void* PropertyContainer, int32 ArrayIndex = 0);
+}
+
+struct FImGuiPropertyDrawContext
+{
+	FImGuiTickContext* TickContext = nullptr;
+	FImGuiPropertyWidget* Widget = nullptr;
+
+	// outer UObject
+	UObject* Object = nullptr;
+	const UObject* Object_CDO = nullptr;
+
+	const FProperty* Property = nullptr;
+
+	// containers used to access property value
+	void* PropertyContainer = nullptr;
+	const void* PropertyContainer_CDO = nullptr;
+
+	// container used to inspect owning property
+	void* OwnerPropertyContainer = nullptr;
+
+	// ui layout
+	int32 IndentLevel = 0;
+	float RowHeight = FImGui::PropertyWidget_DefaultRowHeight;
+
+	FORCEINLINE void SetInnerProperty(const FProperty* InProperty, void* InContainer, const void* InContainer_CDO, void* InOwnerContainer)
+	{
+		IndentLevel += 1;
+		Property = InProperty;
+		PropertyContainer = InContainer;
+		PropertyContainer_CDO = InContainer_CDO;
+		OwnerPropertyContainer = InOwnerContainer;
+
+		RowHeight = FImGui::PropertyWidget_GetDesiredRowHeight(InProperty);
+	}
+};
+static_assert(TIsTrivial<FImGuiPropertyDrawContext>::Value);
+
+struct FImGuiPropertyTypeCustomization
+{
+	float (*GetDesiredRowHeight)(TNonNullPtr<const FProperty> Property) = nullptr;
+	bool  (*CustomHeaderContentFunc)(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, bool bSkipDrawingWidget) = nullptr;
+	void  (*CustomValueContentFunc)(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex) = nullptr;
+	void  (*CustomRowFunc)(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex) = nullptr;
+};
+
+namespace FImGui
+{
+	IMGUIWIDGETS_API void PropertyWidget_RegisterCustomPropertyTypeLayout(FName PropertyTypeName, FImGuiPropertyTypeCustomization Customization);
+	IMGUIWIDGETS_API void PropertyWidget_UnregisterCustomPropertyTypeLayout(FName PropertyTypeName);
+
+	IMGUIWIDGETS_API void PropertyWidget_DrawRowIndent(const FImGuiPropertyDrawContext& Context);
+	IMGUIWIDGETS_API bool PropertyWidget_DrawResetIcon(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
+	IMGUIWIDGETS_API bool PropertyWidget_DrawContainerContextMenuWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
+	IMGUIWIDGETS_API bool PropertyWidget_DrawPropertyWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
+	IMGUIWIDGETS_API bool PropertyWidget_BeginPropertyHeaderRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
+	IMGUIWIDGETS_API void PropertyWidget_BeginPropertyWidgetRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
+
+	IMGUIWIDGETS_API bool PropertyWidget_DrawCollapsingHeaderRow(const FImGuiPropertyDrawContext& Context, const char* Label, const FSlateColor& RowColor, const FSlateColor& RowColorHovered, uint32 TextColor = 0xFFFFFFFF);
+	IMGUIWIDGETS_API void PropertyWidget_DrawRow(FImGuiPropertyDrawContext Context, int32 ArrayIndex);
+	IMGUIWIDGETS_API bool PropertyWidget_DrawPropertyHeaderRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
+	IMGUIWIDGETS_API void PropertyWidget_DrawPropertyWidgetRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex = INDEX_NONE);
+}
+
+struct FImGuiPropertyWidget
+{
+	IMGUIWIDGETS_API static FImGuiPropertyWidget MakeWidget();
+	IMGUIWIDGETS_API void SetObject(UObject* Object);
+	IMGUIWIDGETS_API bool Draw(FImGuiTickContext* Context, const char* Label);
+
+	struct FPropertyCategory
+	{
+		FAnsiString Name;
+		TArray<const FProperty*> Properties;
+
+		int32 AdvancedPropertyStartIndex = INDEX_NONE;
+
+		bool operator==(const FAnsiString& InName) const { return InName == Name; }
+	};
+	TArray<FPropertyCategory> Categories;
+
+	TWeakObjectPtr<UObject> ObjectPtr;
+};

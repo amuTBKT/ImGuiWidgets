@@ -22,6 +22,7 @@ public class ImGuiWidgets : ModuleRules
 				"RHI",
 				"Renderer",
 				"RenderCore",
+				"PropertyPath",
 				"ImGuiWidgetShaders",
 			});
 

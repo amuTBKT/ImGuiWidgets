@@ -1,0 +1,1927 @@
+// Copyright 2026 Amit Kumar Mehar. All Rights Reserved.
+
+#pragma once
+
+#include "ImGuiPropertyWidget.h"
+#include "ImGuiWidgets.h"
+#include "ImGuiSubsystem.h"
+#include "ImGuiAssetPicker.h"
+#include "ImGuiClassPicker.h"
+
+#include "PropertyPathHelpers.h"
+#include "UObject/TextProperty.h"
+
+///////////////////////////////////////////////////////////////////////////////////////////////////////
+
+namespace FImGui
+{
+#if WITH_METADATA
+	static FName GetPropertyOptionsMetaDataKey(const FProperty* Property)
+	{
+		// Only string and name properties can have options
+		if (Property->IsA(FStrProperty::StaticClass()) || Property->IsA(FNameProperty::StaticClass()))
+		{
+			const FProperty* OwnerProperty = Property->GetOwnerProperty();
+			static const FName GetOptionsName("GetOptions");
+			if (OwnerProperty->HasMetaData(GetOptionsName))
+			{
+				return GetOptionsName;
+			}
+
+			// Map properties can have separate options for keys and values
+			const FMapProperty* MapProperty = CastField<FMapProperty>(OwnerProperty);
+			if (MapProperty)
+			{
+				static const FName GetKeyOptionsName("GetKeyOptions");
+				if (MapProperty->HasMetaData(GetKeyOptionsName) && MapProperty->GetKeyProperty() == Property)
+				{
+					return GetKeyOptionsName;
+				}
+
+				static const FName GetValueOptionsName("GetValueOptions");
+				if (MapProperty->HasMetaData(GetValueOptionsName) && MapProperty->GetValueProperty() == Property)
+				{
+					return GetValueOptionsName;
+				}
+			}
+		}
+		return NAME_None;
+	}
+#endif //#if WITH_METADATA
+
+	bool DoesPropertySupportComboWidget(const FProperty* Property)
+	{
+		if (!Property)
+		{
+			return false;
+		}
+
+		if (Property->IsA(FEnumProperty::StaticClass()))
+		{
+			return true;
+		}
+		else if (const FByteProperty* ByteProperty = CastField<FByteProperty>(Property); (ByteProperty && ByteProperty->GetIntPropertyEnum()))
+		{
+			return true;
+		}
+
+#if WITH_METADATA
+		FName MetaDataKey = GetPropertyOptionsMetaDataKey(Property);
+		if (!MetaDataKey.IsNone())
+		{
+			return true;
+		}
+#endif
+
+		return false;
+	}
+
+	static bool PropertyEnumWidget(FImGuiTickContext* Context, const UEnum* Enum, int32& SelectedIndex)
+	{
+		struct FEnumEntry
+		{
+			FAnsiString DisplayText;
+			FAnsiString TooltipText;
+			bool bHidden = false;
+		};
+		static TMap<const UEnum*, TArray<FEnumEntry>> CachedEnums;
+		const TArray<FEnumEntry>* CachedData = CachedEnums.Find(Enum);
+		if (!CachedData)
+		{
+			auto& NewData = CachedEnums.Add(Enum, TArray<FEnumEntry>());
+			NewData.Reserve(Enum->NumEnums());
+			for (int32 EnumIndex = 0; EnumIndex < Enum->NumEnums(); ++EnumIndex)
+			{
+				FEnumEntry& Entry = NewData.AddDefaulted_GetRef();
+				Entry.DisplayText = TCHAR_TO_UTF8(*Enum->GetDisplayNameTextByIndex(EnumIndex).ToString());
+
+#if WITH_METADATA
+				FText TooltipText = Enum->GetToolTipTextByIndex(EnumIndex);
+				if (!TooltipText.IsEmpty())
+				{
+					Entry.TooltipText = TCHAR_TO_UTF8(*TooltipText.ToString());
+				}
+				Entry.bHidden = Enum->HasMetaData(TEXT("Hidden"), EnumIndex) || Enum->HasMetaData(TEXT("Spacer"), EnumIndex);
+#endif
+
+				if (Entry.TooltipText.IsEmpty())
+				{
+					Entry.TooltipText = Entry.DisplayText;
+				}
+			}
+			CachedData = &NewData;
+		}
+		const TArray<FEnumEntry>& EnumData = *CachedData;
+
+		const char* PreviewText = EnumData.IsValidIndex(SelectedIndex) ? *EnumData[SelectedIndex].DisplayText : "None";
+		const char* TooltipText = EnumData.IsValidIndex(SelectedIndex) ? *EnumData[SelectedIndex].TooltipText : "";
+
+		const int32 PreviousSelection = SelectedIndex;
+
+		FImGui::PushComboListViewDropdownStyle(Context, /*bNormalDropdown=*/false);
+		if (FImGui::BeginCombo(Context, "##ComboBox", PreviewText, GetComboButtonStyle()))
+		{
+			FImGui::BeginComboListViewDropdownBody(Context);
+
+			auto ComboListSelectable = [](bool bWasSelected, const FAnsiString& Text, const FAnsiString& TooltipText)
+				{
+					// TODO: ideally would prefer Selectable with custom text padding but that does not exist
+					// need something like SelectableTextAlign but using absolute unit otherwise list can misalign
+					float CursorPosX = ImGui::GetCursorPosX();
+					bool bSelected = ImGui::Selectable("", bWasSelected);
+
+					if (ImGui::IsWindowAppearing() && bWasSelected)
+					{
+						ImGui::ScrollToItem();
+						ImGui::SetItemDefaultFocus();
+					}
+
+					if (TooltipText.Len() > 0)
+					{
+						FImGui::SetItemTooltip(*TooltipText);
+					}
+
+					ImGui::SameLine(); ImGui::SetCursorPosX(CursorPosX + ImGui::GetStyle().ItemSpacing.x);
+					ImGui::TextUnformatted(*Text);
+					ImGui::SameLine(); ImGui::Dummy(ImVec2());
+
+					return bSelected;
+				};
+
+			for (int32 EnumIndex = 0; EnumIndex < EnumData.Num() - 1; ++EnumIndex)
+			{
+				bool bHidden = EnumData[EnumIndex].bHidden;
+				if (bHidden)
+				{
+					continue;
+				}
+
+				FImGuiNamedScope Scope{ EnumIndex };
+
+				if (ComboListSelectable(EnumIndex == SelectedIndex, EnumData[EnumIndex].DisplayText, EnumData[EnumIndex].TooltipText))
+				{
+					SelectedIndex = EnumIndex;
+				}
+			}
+
+			FImGui::EndComboListViewDropdownBody(Context);
+			ImGui::EndCombo();
+		}
+		FImGui::PopComboListViewDropdownStyle(Context);
+
+		if (FCStringAnsi::Strlen(TooltipText) > 0)
+		{
+			FImGui::SetItemTooltip(TooltipText);
+		}
+
+		return (PreviousSelection != SelectedIndex);
+	}
+
+	static bool PropertyComboOptionsWidget(FImGuiTickContext* Context, const TArray<FString>& Options, FString& CurrentValue)
+	{
+		const char* PreviewText = TCHAR_TO_UTF8(*CurrentValue);
+		bool bValueChanged = false;
+
+		ImGui::BeginDisabled(Options.IsEmpty());
+
+		FImGui::PushComboListViewDropdownStyle(Context, /*bNormalDropdown=*/false);
+		if (FImGui::BeginCombo(Context, "##ComboBox", PreviewText, GetComboButtonStyle()))
+		{
+			FImGui::BeginComboListViewDropdownBody(Context);
+
+			auto ComboListSelectable = [](bool bWasSelected, const char* Text)
+				{
+					// TODO: ideally would prefer Selectable with custom text padding but that does not exist
+					// need something like SelectableTextAlign but using absolute unit otherwise list can misalign
+					float CursorPosX = ImGui::GetCursorPosX();
+					bool bSelected = ImGui::Selectable("", bWasSelected);
+
+					if (ImGui::IsWindowAppearing() && bWasSelected)
+					{
+						ImGui::ScrollToItem();
+						ImGui::SetItemDefaultFocus();
+					}
+
+					ImGui::SameLine(); ImGui::SetCursorPosX(CursorPosX + ImGui::GetStyle().ItemSpacing.x);
+					ImGui::TextUnformatted(Text);
+					ImGui::SameLine(); ImGui::Dummy(ImVec2());
+
+					return bSelected;
+				};
+
+			for (int32 OptionIndex = 0; OptionIndex < Options.Num(); ++OptionIndex)
+			{
+				FImGuiNamedScope Scope{ OptionIndex };
+
+				if (ComboListSelectable(CurrentValue == Options[OptionIndex], TCHAR_TO_ANSI(*Options[OptionIndex])))
+				{
+					bValueChanged = true;
+					CurrentValue = Options[OptionIndex];
+				}
+			}
+
+			FImGui::EndComboListViewDropdownBody(Context);
+			ImGui::EndCombo();
+		}
+		FImGui::PopComboListViewDropdownStyle(Context);
+
+		ImGui::EndDisabled();
+
+		if (Options.IsEmpty())
+		{
+			FImGui::SetItemTooltip("GetOptions() returned no results");
+		}
+		else if (FCStringAnsi::Strlen(PreviewText) > 0)
+		{
+			FImGui::SetItemTooltip(PreviewText);
+		}
+
+		return bValueChanged;
+	}
+
+	bool PropertyComboWidget(FImGuiTickContext* Context, UObject* Object, const FProperty* Property, void* Container, int32 ArrayIndex)
+	{
+		if (!Container || !Property)
+		{
+			return false;
+		}
+		ArrayIndex = FMath::Max(0, ArrayIndex);
+
+		FImGuiTickScope TickScope{ Context };
+
+		if (Property->IsA(FEnumProperty::StaticClass()))
+		{
+			const FEnumProperty* EnumProperty = CastField<FEnumProperty>(Property);
+			void* ValuePtr = EnumProperty->ContainerPtrToValuePtr<void>(Container, ArrayIndex);
+			int32 SelectedIndex = EnumProperty->GetUnderlyingProperty()->GetSignedIntPropertyValue(ValuePtr);
+
+			if (PropertyEnumWidget(Context, EnumProperty->GetEnum(), SelectedIndex))
+			{
+				EnumProperty->GetUnderlyingProperty()->SetIntPropertyValue(ValuePtr, (int64)SelectedIndex);
+				return true;
+			}
+			return false;
+		}
+		else if (const FByteProperty* ByteProperty = CastField<FByteProperty>(Property); (ByteProperty && ByteProperty->GetIntPropertyEnum()))
+		{
+			void* ValuePtr = ByteProperty->ContainerPtrToValuePtr<void>(Container, ArrayIndex);
+			int32 SelectedIndex = ByteProperty->GetPropertyValue(ValuePtr);
+
+			if (PropertyEnumWidget(Context, ByteProperty->GetIntPropertyEnum(), SelectedIndex))
+			{
+				ByteProperty->SetIntPropertyValue(ValuePtr, (int64)SelectedIndex);
+				return true;
+			}
+			return false;
+		}
+
+#if WITH_METADATA
+		FName MetaDataKey = Object ? GetPropertyOptionsMetaDataKey(Property) : NAME_None;
+		if (!MetaDataKey.IsNone())
+		{
+			FString GetOptionsFunctionName = Property->GetOwnerProperty()->GetMetaData(MetaDataKey);
+			if (!GetOptionsFunctionName.IsEmpty())
+			{
+				// TODO: This should be called once when combo popup appears
+				TArray<FString> AvailableOptions;
+				{
+					TArray<FName> NameOptions;
+					if (PropertyPathHelpers::GetPropertyValue(Object, GetOptionsFunctionName, AvailableOptions))
+					{
+					}
+					else if (PropertyPathHelpers::GetPropertyValue(Object, GetOptionsFunctionName, NameOptions))
+					{
+						Algo::Transform(NameOptions, AvailableOptions, [](const FName& InName) { return InName.ToString(); });
+					}
+				}
+
+				const FStrProperty* StrProperty = CastField<FStrProperty>(Property);
+				const FNameProperty* NameProperty = CastField<FNameProperty>(Property);
+				FString PropertyValue;
+				if (StrProperty)
+				{
+					PropertyValue = StrProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
+				}
+				else if (NameProperty)
+				{
+					PropertyValue = NameProperty->GetPropertyValue_InContainer(Container, ArrayIndex).ToString();
+				}
+
+				if (PropertyComboOptionsWidget(Context, AvailableOptions, PropertyValue))
+				{
+					if (StrProperty)
+					{
+						StrProperty->SetPropertyValue_InContainer(Container, PropertyValue, ArrayIndex);
+					}
+					else if (NameProperty)
+					{
+						NameProperty->SetPropertyValue_InContainer(Container, FName(PropertyValue), ArrayIndex);
+					}
+					return true;
+				}
+			}
+			return false;
+		}
+#endif //#if WITH_METADATA
+
+		TAnsiStringBuilder<128> StringBuilder;
+		StringBuilder.Appendf("Property('%s') is not compatible with Combo widget", TCHAR_TO_UTF8(*Property->GetName()));
+		FImGui::DrawWarningMessageBox(Context, 4.f, ImVec4(1.f, 0.f, 0.f, 1.f), *StringBuilder);
+		return false;
+	}
+
+	static TMap<FName, FImGuiPropertyTypeCustomization> PropertyTypeCustomizations;
+	void PropertyWidget_RegisterCustomPropertyTypeLayout(FName PropertyTypeName, FImGuiPropertyTypeCustomization Customization)
+	{
+		PropertyTypeCustomizations.FindOrAdd(PropertyTypeName) = MoveTemp(Customization);
+	}
+	void PropertyWidget_UnregisterCustomPropertyTypeLayout(FName PropertyTypeName)
+	{
+		PropertyTypeCustomizations.Remove(PropertyTypeName);
+	}
+
+	static FSlateColor GetRowBackgroundColor(int32 IndentLevel, bool IsHovered)
+	{
+		int32 ColorIndex = 0;
+		int32 Increment = 1;
+
+		for (int i = 0; i < IndentLevel; ++i)
+		{
+			ColorIndex += Increment;
+
+			if (ColorIndex == 0 || ColorIndex == 3)
+			{
+				Increment = -Increment;
+			}
+		}
+
+		static const uint8 ColorOffsets[] =
+		{
+			0, 4, (4 + 2), (6 + 4), (10 + 6)
+		};
+
+		const FSlateColor BaseSlateColor = IsHovered ?
+			FAppStyle::Get().GetSlateColor("Colors.Header") :
+			FAppStyle::Get().GetSlateColor("Colors.Panel");
+
+		const FColor BaseColor = BaseSlateColor.GetSpecifiedColor().ToFColor(true);
+
+		const FColor ColorWithOffset(
+			BaseColor.R + ColorOffsets[ColorIndex],
+			BaseColor.G + ColorOffsets[ColorIndex],
+			BaseColor.B + ColorOffsets[ColorIndex]);
+
+		return FSlateColor(FLinearColor(ColorWithOffset));
+	}
+
+	float PropertyWidget_GetDesiredRowHeight(TNonNullPtr<const FProperty> Property)
+	{
+		float RowHeight = PropertyWidget_DefaultRowHeight;
+		if (IsAssetProperty(Property))
+		{
+			RowHeight = PropertyWidget_AssetPropertyRowHeight;
+		}
+		else if (const FStructProperty* StructProperty = CastField<FStructProperty>(Property))
+		{
+			const FImGuiPropertyTypeCustomization* PropertyCustomization = PropertyTypeCustomizations.Find(StructProperty->Struct->GetFName());
+			if (PropertyCustomization && PropertyCustomization->GetDesiredRowHeight)
+			{
+				RowHeight = PropertyCustomization->GetDesiredRowHeight(Property);
+			}
+		}
+		return RowHeight;
+	}
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////////
+
+namespace ImGuiPropertyWidgetUtils
+{
+	struct FPropertyOperation
+	{
+		enum class EOperationType
+		{
+			Move,
+			Insert,
+			Duplicate,
+			Delete,
+			Clear,
+		};
+		static FPropertyOperation MakeMoveOperation(const FArrayProperty* Property, void* Container, int32 OldIndex, int32 NewIndex)
+		{
+			FPropertyOperation Result{};
+			Result.Property = Property;
+			Result.Container = Container;
+			Result.OperationType = EOperationType::Move;
+			Result.IndexA = OldIndex;
+			Result.IndexB = NewIndex;
+			return Result;
+		}
+		static FPropertyOperation MakeDuplicateOperation(const FArrayProperty* Property, void* Container, int32 Index)
+		{
+			FPropertyOperation Result{};
+			Result.Property = Property;
+			Result.Container = Container;
+			Result.IndexA = Index;
+			Result.OperationType = EOperationType::Duplicate;
+			return Result;
+		}
+		static FPropertyOperation MakeInsertOperation(const FProperty* Property, void* Container, int32 Index)
+		{
+			FPropertyOperation Result{};
+			Result.Property = Property;
+			Result.Container = Container;
+			Result.IndexA = Index;
+			Result.OperationType = EOperationType::Insert;
+			return Result;
+		}
+		static FPropertyOperation MakeDeleteOperation(const FProperty* Property, void* Container, int32 Index)
+		{
+			FPropertyOperation Result{};
+			Result.Property = Property;
+			Result.Container = Container;
+			Result.OperationType = EOperationType::Delete;
+			Result.IndexA = Index;
+			return Result;
+		}
+		static FPropertyOperation MakeClearOperation(const FProperty* Property, void* Container)
+		{
+			FPropertyOperation Result{};
+			Result.Property = Property;
+			Result.Container = Container;
+			Result.OperationType = EOperationType::Clear;
+			return Result;
+		}
+
+		void Apply_Array(const FArrayProperty* ArrayProperty) const
+		{
+			FScriptArrayHelper ArrayHelper(ArrayProperty, Container);
+
+			switch (OperationType)
+			{
+			case EOperationType::Move:
+			{
+				int32 OldIndex = IndexA;
+				int32 NewIndex = IndexB;
+
+				// when dragging to a greater index we push the element after the selected index
+				if (NewIndex > OldIndex)
+				{
+					NewIndex += 1;
+				}
+				else
+				{
+					OldIndex += 1;
+				}
+				ArrayHelper.InsertValues(NewIndex);
+
+				// copy and remove old element
+				ArrayProperty->Inner->CopySingleValue(ArrayHelper.GetElementPtr(NewIndex), ArrayHelper.GetElementPtr(OldIndex));
+				ArrayHelper.RemoveValues(OldIndex);
+			}break;
+			case EOperationType::Insert:
+			{
+				ArrayHelper.InsertValues(IndexA);
+			}break;
+			case EOperationType::Duplicate:
+			{
+				ArrayHelper.InsertValues(IndexA);
+				ArrayProperty->Inner->CopySingleValue(ArrayHelper.GetElementPtr(IndexA), ArrayHelper.GetElementPtr(IndexA + 1));
+			}break;
+			case EOperationType::Delete:
+			{
+				ArrayHelper.RemoveValues(IndexA);
+			}break;
+			case EOperationType::Clear:
+			{
+				ArrayHelper.EmptyValues();
+			}break;
+			default: checkNoEntry(); break;
+			}
+		}
+		void Apply_Set(const FSetProperty* SetProperty) const
+		{
+			FScriptSetHelper SetHelper(SetProperty, Container);
+			switch (OperationType)
+			{
+			case EOperationType::Insert:
+			{
+				int32 PrevNum = SetHelper.Num();
+
+				auto DefaultValue = SetHelper.ElementProp->AllocateAndInitializeValue();
+				SetHelper.AddElement(DefaultValue);
+				SetHelper.ElementProp->DestroyAndFreeValue(DefaultValue);
+
+				int32 NewNum = SetHelper.Num();
+				if (NewNum == PrevNum)
+				{
+					check(false);
+				}
+
+			}break;
+			case EOperationType::Clear:
+			{
+				SetHelper.EmptyElements();
+			}break;
+			case EOperationType::Delete:
+			{
+				SetHelper.RemoveAt(IndexA);
+			}break;
+			default: checkNoEntry(); break;
+			}
+		}
+		void Apply_Map(const FMapProperty* MapProperty) const
+		{
+			FScriptMapHelper MapHelper(MapProperty, Container);
+			switch (OperationType)
+			{
+			case EOperationType::Insert:
+			{
+				int32 PrevNum = MapHelper.Num();
+
+				auto DefaultKeyValue = MapProperty->KeyProp->AllocateAndInitializeValue();
+				auto DefaultValue = MapProperty->ValueProp->AllocateAndInitializeValue();
+				MapHelper.AddPair(DefaultKeyValue, DefaultValue);
+				MapProperty->KeyProp->DestroyAndFreeValue(DefaultKeyValue);
+				MapProperty->ValueProp->DestroyAndFreeValue(DefaultValue);
+
+				int32 NewNum = MapHelper.Num();
+				if (NewNum == PrevNum)
+				{
+					check(false);
+				}
+			}break;
+			case EOperationType::Clear:
+			{
+				MapHelper.EmptyValues();
+			}break;
+			case EOperationType::Delete:
+			{
+				MapHelper.RemoveAt(IndexA);
+			}break;
+			default: checkNoEntry(); break;
+			}
+		}
+		void Apply() const
+		{
+			if (const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(Property))
+			{
+				Apply_Array(ArrayProperty);
+			}
+			else if (const FSetProperty* SetProperty = CastField<FSetProperty>(Property))
+			{
+				Apply_Set(SetProperty);
+			}
+			else if (const FMapProperty* MapProperty = CastField<FMapProperty>(Property))
+			{
+				Apply_Map(MapProperty);
+			}
+		}
+
+		const FProperty* Property = nullptr;
+		void* Container = nullptr;
+		EOperationType OperationType;
+
+		int32 IndexA = INDEX_NONE;
+		int32 IndexB = INDEX_NONE;
+	};
+
+	static TArray<FPropertyOperation> PendingOperations;
+
+	void QueueMoveOperation(const FArrayProperty* Property, void* Container, int32 OldIndex, int32 NewIndex)
+	{
+		if (ensureAlways(OldIndex != INDEX_NONE && NewIndex != INDEX_NONE))
+		{
+			PendingOperations.Add(FPropertyOperation::MakeMoveOperation(Property, Container, OldIndex, NewIndex));
+		}
+	}
+	void QueueDuplicateOperation(const FArrayProperty* Property, void* Container, int32 Index)
+	{
+		if (ensureAlways(Index != INDEX_NONE))
+		{
+			PendingOperations.Add(FPropertyOperation::MakeDuplicateOperation(Property, Container, Index));
+		}
+	}
+	void QueueInsertOperation(const FProperty* Property, void* Container, int32 Index)
+	{
+		if (ensureAlways(Index != INDEX_NONE))
+		{
+			PendingOperations.Add(FPropertyOperation::MakeInsertOperation(Property, Container, Index));
+		}
+	}
+	void QueueDeleteOperation(const FProperty* Property, void* Container, int32 Index)
+	{
+		if (ensureAlways(Index != INDEX_NONE))
+		{
+			PendingOperations.Add(FPropertyOperation::MakeDeleteOperation(Property, Container, Index));
+		}
+	}
+	void QueueClearOperation(const FProperty* Property, void* Container)
+	{
+		PendingOperations.Add(FPropertyOperation::MakeClearOperation(Property, Container));
+	}
+
+	void FlushPendingOperations()
+	{
+		for (const auto& Operation : PendingOperations)
+		{
+			Operation.Apply();
+		}
+		PendingOperations.Reset();
+	}
+}
+
+FImGuiPropertyWidget FImGuiPropertyWidget::MakeWidget()
+{
+	FImGuiPropertyWidget Widget{};
+	return Widget;
+}
+
+void FImGuiPropertyWidget::SetObject(UObject* Object)
+{
+	UObject* PrevObject = ObjectPtr.Get();
+	if (PrevObject == Object)
+	{
+		return;
+	}
+
+	ObjectPtr = Object;
+	Categories.Reset();
+
+	if (!Object)
+	{
+		return;
+	}
+
+	for (TFieldIterator<FProperty> PropIt(Object->GetClass()); PropIt; ++PropIt)
+	{
+		FProperty* Property = *PropIt;
+
+		if (!Property->HasAnyPropertyFlags(CPF_Edit) || Property->HasAnyPropertyFlags(CPF_DisableEditOnInstance))
+		{
+			continue;
+		}
+
+		FAnsiString PropertyCategory;
+#if WITH_EDITORONLY_DATA
+		PropertyCategory = TCHAR_TO_UTF8(*Property->GetMetaData(TEXT("Category")));
+#endif
+		if (PropertyCategory.IsEmpty())
+		{
+			PropertyCategory = "Default";
+		}
+
+		FPropertyCategory* Category = Categories.FindByKey(PropertyCategory);
+		if (!Category)
+		{
+			Category = &Categories.Emplace_GetRef(PropertyCategory);
+		}
+
+		const bool bUseAdvancedDisplay = Property->HasAnyPropertyFlags(CPF_AdvancedDisplay);
+		if (bUseAdvancedDisplay && Category->AdvancedPropertyStartIndex == INDEX_NONE)
+		{
+			Category->AdvancedPropertyStartIndex = Category->Properties.Num();
+		}
+
+		if (bUseAdvancedDisplay || Category->AdvancedPropertyStartIndex == INDEX_NONE)
+		{
+			Category->Properties.Add(Property);
+		}
+		else
+		{
+			Category->AdvancedPropertyStartIndex = Category->Properties.Insert(Property, Category->AdvancedPropertyStartIndex) + 1;
+		}
+	}
+}
+
+bool FImGuiPropertyWidget::Draw(FImGuiTickContext* Context, const char* Label)
+{
+	FImGuiTickScope TickScope{ Context };
+	FImGuiNamedScope Scope{ Label };
+
+	UObject* Object = ObjectPtr.Get();
+	UObject* Object_CDO = Object ? Object->GetClass()->GetDefaultObject() : nullptr;
+	if (!Object_CDO)
+	{
+		return false;
+	}
+
+	FImGuiPropertyDrawContext DrawContext{};
+	DrawContext.Widget = this;
+	DrawContext.Object = Object;
+	DrawContext.TickContext = Context;
+	DrawContext.Object_CDO = Object_CDO;
+	DrawContext.PropertyContainer = Object;
+	DrawContext.PropertyContainer_CDO = Object_CDO;
+	DrawContext.RowHeight = FImGui::PropertyWidget_DefaultRowHeight;
+
+	ImGui::PushFont(nullptr, 13.f);
+	ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.f);
+	ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
+	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3.f, 4.f));
+	ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(4.f, 3.f));
+	ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, ImGui::GetStyle().IndentSpacing + 3.f);
+	ImGui::PushStyleColor(ImGuiCol_Text, 0xFFBEBEBE);
+	ImGui::PushStyleColor(ImGuiCol_Header, 0);
+	ImGui::PushStyleColor(ImGuiCol_HeaderActive, 0);
+	ImGui::PushStyleColor(ImGuiCol_HeaderHovered, 0);
+	ImGui::PushStyleColor(ImGuiCol_SeparatorActive, FImGui::GetSlateColorVec4(Context, EStyleColor::Recessed));
+	ImGui::PushStyleColor(ImGuiCol_TableBorderLight, FImGui::GetSlateColorVec4(Context, EStyleColor::Recessed));
+	ImGui::PushStyleColor(ImGuiCol_TableBorderStrong, FImGui::GetSlateColorVec4(Context, EStyleColor::Recessed));
+	ImGui::PushStyleColor(ImGuiCol_SeparatorHovered, FImGui::GetSlateColorVec4(Context, EStyleColor::Recessed));
+	if (ImGui::BeginTable("PropertiesTable", 3, ImGuiTableFlags_BordersInner | ImGuiTableFlags_BordersOuterH | ImGuiTableFlags_Resizable))
+	{
+		ImGui::TableSetupColumn("Label");
+		ImGui::TableSetupColumn("Widget");
+		ImGui::TableSetupColumn("Reset");
+
+		for (const auto& Category : Categories)
+		{
+			if (FImGui::PropertyWidget_DrawCollapsingHeaderRow(DrawContext, *Category.Name, FSlateColor(EStyleColor::Header), FSlateColor(EStyleColor::Header)))
+			{
+				FSlateColor AdvancedRowColor = FImGui::GetRowBackgroundColor(0, true);
+				FSlateColor AdvancedRowColorHovered = FImGui::GetRowBackgroundColor(0, false);
+
+				for (int32 PropertyIndex = 0; PropertyIndex < Category.Properties.Num(); ++PropertyIndex)
+				{
+					const FProperty* Property = Category.Properties[PropertyIndex];
+
+					if (PropertyIndex == Category.AdvancedPropertyStartIndex)
+					{
+						if (!FImGui::PropertyWidget_DrawCollapsingHeaderRow(DrawContext, "Advanced", AdvancedRowColor, AdvancedRowColorHovered, 0xFFBEBEBE))
+						{
+							break;
+						}
+					}
+
+					DrawContext.Property = Property;
+					FImGui::PropertyWidget_DrawRow(DrawContext, INDEX_NONE);
+				}
+			}
+		}
+
+		ImGui::EndTable();
+	}
+	ImGui::PopFont();
+	ImGui::PopStyleVar(5);
+	ImGui::PopStyleColor(8);
+
+	ImGuiPropertyWidgetUtils::FlushPendingOperations();
+
+	return false;
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////////
+
+namespace FImGui
+{
+	static bool DrawArrayReorderButton(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, ImRect RowRect)
+	{
+		static constexpr const char* ArrayElementDragDropPayloadType = "ReorderArrayElement";
+		struct FArrayElementReorderResult
+		{
+			const FArrayProperty* OwnerArrayProperty = nullptr;
+			int32 SourceElementIndex = INDEX_NONE;
+			bool bIsDragDropDst = false;
+			bool bIsDragDropAccepted = false;
+		};
+
+		const FArrayProperty* ArrayProperty = Context.Property->GetOwner<FArrayProperty>();
+		if (!ArrayProperty)
+		{
+			return false;
+		}
+
+		const bool bIsRowHovered = ImGui::TableGetHoveredRow() == ImGui::TableGetRowIndex();
+		const float RowHeight = RowRect.GetSize().y;
+
+		FArrayElementReorderResult Result{};
+
+		if (bIsRowHovered || ImGui::IsDragDropActive())
+		{
+			float CursorPosX = ImGui::GetCursorPosX();
+
+			float RestoreAlpha = ImGui::GetStyle().Alpha;
+			if (ImGui::IsDragDropActive())
+			{
+				ImGui::GetStyle().Alpha = 0.f;
+			}
+			auto DragIcon = UImGuiSubsystem::Get()->RegisterOneFrameResource(IMGUI_ICON_BRUSH("VerticalBoxDragIndicatorShort"), FVector2f(6.f, 15.f));
+			FImGui::OffsetCursorY(FMath::CeilToFloat((RowHeight - PropertyWidget_DefaultRowHeight) * 0.5f) + 3.f); // TODO: should be 4px but using 3 to match TreeNode arrow
+			FImGui::Button(Context.TickContext, "DragButton", DragIcon, FImGui::GetHoverOnlyButtonStyle(), ImVec4(2.f, 0.f, 0.f, 0.f));
+			ImGui::GetStyle().Alpha = RestoreAlpha;
+
+			if (ImGui::IsDragDropActive())
+			{
+				ImGui::SetMouseCursor(ImGuiMouseCursor_GrabHandClosed);
+			}
+			else if (ImGui::IsItemHovered())
+			{
+				ImGui::SetMouseCursor(ImGuiMouseCursor_GrabHand);
+			}
+
+			ImGui::PushFont(nullptr, 15.f);
+			FImGui::PushComboListViewDropdownStyle(Context.TickContext, true);
+			if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoHoldToOpenOthers | ImGuiDragDropFlags_AcceptNoDrawDefaultRect))
+			{
+				FImGui::BeginComboListViewDropdownBody(Context.TickContext);
+
+				FArrayElementReorderResult DragDropPayload{ ArrayProperty, ArrayIndex };
+				ImGui::SetDragDropPayload(ArrayElementDragDropPayloadType, &DragDropPayload, sizeof(DragDropPayload));
+
+				ImGui::Dummy(ImVec2());
+				ImGui::TextUnformatted("    Cannot Place Row Here    ");
+				ImGui::Dummy(ImVec2());
+
+				FImGui::EndComboListViewDropdownBody(Context.TickContext);
+
+				ImGui::EndDragDropSource();
+			}
+			FImGui::PopComboListViewDropdownStyle();
+
+			// offset dst rects to match Slate styling
+			ImRect DragDropTargetRect = RowRect;
+			if (ImGui::IsDragDropActive() && ImGui::GetDragDropPayload())
+			{
+				if (ImGui::GetDragDropPayload()->IsDataType(ArrayElementDragDropPayloadType))
+				{
+					const FArrayElementReorderResult* ReorderOp = (FArrayElementReorderResult*)ImGui::GetDragDropPayload()->Data;
+					if (ReorderOp->SourceElementIndex > ArrayIndex)
+					{
+						ImVec2 RectSize = DragDropTargetRect.GetSize();
+						DragDropTargetRect.Min.y -= RectSize.y * 0.25f;
+						DragDropTargetRect.Max.y = DragDropTargetRect.Min.y + RectSize.y + 1.f;
+					}
+					else
+					{
+						ImVec2 RectSize = DragDropTargetRect.GetSize();
+						DragDropTargetRect.Min.y += RectSize.y * 0.25f;
+						DragDropTargetRect.Max.y = DragDropTargetRect.Min.y + RectSize.y + 1.f;
+					}
+				}
+			}
+			//ImGui::GetWindowDrawList()->AddRect(DragDropTargetRect.Min, DragDropTargetRect.Max, 0xff00ff00);
+
+			if (ImGui::BeginDragDropTargetCustom(DragDropTargetRect, ImGui::GetItemID()))
+			{
+				ImGuiDragDropFlags DragDropTargetFlags = ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoPreviewTooltip;
+				if (const ImGuiPayload* DragDropPayload = ImGui::AcceptDragDropPayload(ArrayElementDragDropPayloadType, DragDropTargetFlags))
+				{
+					const FArrayElementReorderResult* ReorderOp = (FArrayElementReorderResult*)DragDropPayload->Data;
+
+					Result.bIsDragDropDst = ReorderOp->OwnerArrayProperty == ArrayProperty && ReorderOp->SourceElementIndex != ArrayIndex;
+					Result.SourceElementIndex = ReorderOp->SourceElementIndex;
+
+					if (Result.bIsDragDropDst)
+					{
+						FImGui::PushComboListViewDropdownStyle(Context.TickContext, true);
+						if (ImGui::BeginTooltip())
+						{
+							FImGui::BeginComboListViewDropdownBody(Context.TickContext);
+
+							ImGui::Dummy(ImVec2());
+							ImGui::TextUnformatted("    Place Row Here    ");
+							ImGui::Dummy(ImVec2());
+
+							FImGui::EndComboListViewDropdownBody(Context.TickContext);
+
+							ImGui::EndTooltip();
+						}
+						FImGui::PopComboListViewDropdownStyle(Context.TickContext);
+
+						if (ReorderOp->SourceElementIndex < ArrayIndex)
+						{
+							ImVec2 P0 = ImVec2(RowRect.Min.x, RowRect.Max.y + 1.f);
+							ImVec2 P1 = RowRect.Max + ImVec2(0.f, 1.f);
+							ImGui::GetWindowDrawList()->AddLine(P0, P1, ImGui::GetColorU32(ImGuiCol_NavCursor), 2.f);
+						}
+						else
+						{
+							ImVec2 P0 = RowRect.Min + ImVec2(0.f, 1.f);
+							ImVec2 P1 = ImVec2(RowRect.Max.x, RowRect.Min.y + 1.f);
+							ImGui::GetWindowDrawList()->AddLine(P0, P1, ImGui::GetColorU32(ImGuiCol_NavCursor), 2.f);
+						}
+
+						if (DragDropPayload->IsDelivery())
+						{
+							Result.bIsDragDropAccepted = true;
+							Result.OwnerArrayProperty = ReorderOp->OwnerArrayProperty;
+							Result.SourceElementIndex = ReorderOp->SourceElementIndex;
+						}
+					}
+				}
+
+				ImGui::EndDragDropTarget();
+			}
+			ImGui::PopFont();
+
+			ImGui::SameLine();
+
+			ImGui::SetCursorPosX(CursorPosX);
+		}
+
+		if (Result.bIsDragDropAccepted)
+		{
+			check(Context.OwnerPropertyContainer);
+			ImGuiPropertyWidgetUtils::QueueMoveOperation(ArrayProperty, Context.OwnerPropertyContainer, Result.SourceElementIndex, ArrayIndex);
+
+			return true;
+		}
+
+		return false;
+	}
+
+	using FContainerHelperArg = TVariant<FScriptArrayHelper, FScriptSetHelper, FScriptMapHelper>;
+	static bool DrawContainerHeaderWidget(const FImGuiPropertyDrawContext& Context, FContainerHelperArg ContainerHelper)
+	{
+		ImGuiTable* Table = ImGui::GetCurrentTable();
+
+		// TODO: add clipping rect and ensure Add/Clear icons are visible at all times
+
+		int32 ElementCount = 0;
+		if (const FScriptArrayHelper* ArrayHelper = ContainerHelper.TryGet<FScriptArrayHelper>())
+		{
+			ElementCount = ArrayHelper->Num();
+			FImGui::TextBlockf(ElementCount > 0 ? "%i Array elements" : "%i Array element", ElementCount);
+		}
+		else if (const FScriptSetHelper* SetHelper = ContainerHelper.TryGet<FScriptSetHelper>())
+		{
+			ElementCount = SetHelper->Num();
+			FImGui::TextBlockf(ElementCount > 0 ? "%i Set elements" : "%i Set element", ElementCount);
+		}
+		else if (const FScriptMapHelper* MapHelper = ContainerHelper.TryGet<FScriptMapHelper>())
+		{
+			ElementCount = MapHelper->Num();
+			FImGui::TextBlockf(ElementCount > 0 ? "%i Map elements" : "%i Map element", ElementCount);
+		}
+
+		ImGui::SameLine();
+
+		// TODO: layout fixes
+		ImGui::SetCursorScreenPos(ImVec2(Table->Columns[Table->CurrentColumn].MinX + 128.f, ImGui::GetCursorScreenPos().y));
+
+		FImGui::OffsetCursorY(2.f);
+		auto AddElementIcon = UImGuiSubsystem::Get()->RegisterOneFrameResource(IMGUI_ICON_BRUSH("Icons.PlusCircle"), 16.f);
+		auto ClearIcon = UImGuiSubsystem::Get()->RegisterOneFrameResource(IMGUI_ICON_BRUSH("Icons.Delete"), 16.f);
+		bool bAddElementRequested = FImGui::Button(Context.TickContext, "AddElement", AddElementIcon, FImGui::GetSimpleButtonStyle(), ImVec4(1.f, 1.f, 1.f, 1.f));
+		if (bAddElementRequested)
+		{
+			ImGuiPropertyWidgetUtils::QueueInsertOperation(Context.Property, Context.Property->ContainerPtrToValuePtr<void>(Context.PropertyContainer), ElementCount);
+		}
+
+		FImGui::SameLine();
+		FImGui::OffsetCursorY(2.f);
+		bool bClearContainerRequested = FImGui::Button(Context.TickContext, "Clear", ClearIcon, FImGui::GetSimpleButtonStyle(), ImVec4(1.f, 1.f, 1.f, 1.f));
+		if (bClearContainerRequested)
+		{
+			ImGuiPropertyWidgetUtils::QueueClearOperation(Context.Property, Context.Property->ContainerPtrToValuePtr<void>(Context.PropertyContainer));
+		}
+
+		return bAddElementRequested || bClearContainerRequested;
+	}
+
+	static void DrawPropertyHeader_EmptyContainer(const FImGuiPropertyDrawContext& Context, FContainerHelperArg ContainerHelper)
+	{
+		ImGui::TableNextRow();
+
+		FSlateColor RowColor = GetRowBackgroundColor(Context.IndentLevel, ImGui::TableGetHoveredRow() == ImGui::TableGetRowIndex());
+		ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, FImGui::GetSlateColorU32(Context.TickContext, RowColor));
+
+		ImGui::TableSetColumnIndex(0);
+		PropertyWidget_DrawRowIndent(Context);
+
+		FImGui::OffsetCursorX(ImGui::GetStyle().IndentSpacing);
+		FImGui::TextBlock(TCHAR_TO_UTF8(*Context.Property->GetName()));
+
+		ImGui::TableSetColumnIndex(1);
+		{
+			FImGui::OffsetCursorX(ImGui::GetStyle().ItemSpacing.x);
+
+			DrawContainerHeaderWidget(Context, ContainerHelper);
+		}
+
+		ImGui::TableSetColumnIndex(2);
+		{
+			if (PropertyWidget_DrawResetIcon(Context, INDEX_NONE))
+			{
+
+			}
+		}
+	}
+
+	FORCEINLINE static void DrawStructProperty(FImGuiPropertyDrawContext Context, const FStructProperty* StructProperty, int32 ArrayIndex)
+	{
+		// skip customization if we are drawing a Map row with key property widget inlined
+		const bool bSkipCustomization = Context.Property != StructProperty;
+		FImGuiPropertyTypeCustomization* PropertyCustomization = bSkipCustomization ? nullptr : PropertyTypeCustomizations.Find(StructProperty->Struct->GetFName());
+
+		if (PropertyCustomization && PropertyCustomization->CustomRowFunc)
+		{
+			PropertyCustomization->CustomRowFunc(Context, ArrayIndex);
+		}
+		else if (PropertyWidget_DrawPropertyHeaderRow(Context, ArrayIndex))
+		{
+			void* StructContainer = StructProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer, IsStaticArrayProperty(StructProperty) ? ArrayIndex : 0);
+			const void* StructContainer_CDO = !Context.PropertyContainer_CDO ? nullptr : StructProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO);
+			for (TFieldIterator<FProperty> It(StructProperty->Struct); It; ++It)
+			{
+				FImGuiPropertyDrawContext MemberPropContext = Context;
+				MemberPropContext.SetInnerProperty(*It, StructContainer, StructContainer_CDO, Context.PropertyContainer);
+				PropertyWidget_DrawRow(MemberPropContext, INDEX_NONE);
+			}
+		}
+	}
+
+	static void DrawPropertyRow_Map(FImGuiPropertyDrawContext Context, int32 ArrayIndex)
+	{
+		const FMapProperty* MapProperty = Context.Property->GetOwnerChecked<FMapProperty>();
+		auto PairPtr = Context.PropertyContainer;
+		auto PairPtr_CDO = Context.PropertyContainer_CDO;
+
+		FStructProperty* KeyStructProperty = CastField<FStructProperty>(MapProperty->KeyProp);
+		FStructProperty* ValueStructProperty = CastField<FStructProperty>(MapProperty->ValueProp);
+		if (KeyStructProperty)
+		{
+			//	> Collapsing Header: Element %i
+			//		> Key (Type)
+			//		> Value (Type)
+			char LabelBuffer[32];
+			FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "Element %i", ArrayIndex);
+			if (PropertyWidget_DrawCollapsingHeaderRow(Context, LabelBuffer, FSlateColor(EStyleColor::Recessed), FSlateColor(EStyleColor::Recessed)))
+			{
+				{
+					FImGuiNamedScope KeyPropScope{ 0 };
+
+					FImGuiPropertyDrawContext KeyPropContext = Context;
+					KeyPropContext.SetInnerProperty(KeyStructProperty, PairPtr, PairPtr_CDO, Context.OwnerPropertyContainer);
+					DrawStructProperty(KeyPropContext, KeyStructProperty, ArrayIndex);
+				}
+
+				{
+					FImGuiNamedScope ValuePropScope{ 1 };
+
+					FImGuiPropertyDrawContext ValuePropContext = Context;
+					ValuePropContext.SetInnerProperty(MapProperty->ValueProp, PairPtr, PairPtr_CDO, Context.OwnerPropertyContainer);
+					if (ValueStructProperty)
+					{
+						DrawStructProperty(ValuePropContext, ValueStructProperty, ArrayIndex);
+					}
+					else
+					{
+						PropertyWidget_DrawPropertyWidgetRow(ValuePropContext, ArrayIndex);
+					}
+				}
+			}
+			return;
+		}
+		else if (ValueStructProperty)
+		{
+			//	> Key Widget : %i Members -> customized property header to look like this
+			//		Members (inline struct)
+			FImGuiPropertyDrawContext KeyPropContext = Context;
+			KeyPropContext.SetInnerProperty(MapProperty->KeyProp, PairPtr, PairPtr_CDO, Context.OwnerPropertyContainer);
+			KeyPropContext.IndentLevel -= 1;
+			KeyPropContext.RowHeight = FMath::Max(KeyPropContext.RowHeight, PropertyWidget_GetDesiredRowHeight(ValueStructProperty));
+			DrawStructProperty(KeyPropContext, ValueStructProperty, ArrayIndex);
+			return;
+		}
+
+		Context.RowHeight = FMath::Max(FImGui::PropertyWidget_GetDesiredRowHeight(MapProperty->KeyProp), FImGui::PropertyWidget_GetDesiredRowHeight(MapProperty->ValueProp));
+
+		ImGui::TableNextRow();
+
+		FSlateColor RowColor = GetRowBackgroundColor(Context.IndentLevel, ImGui::TableGetHoveredRow() == ImGui::TableGetRowIndex());
+		ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, FImGui::GetSlateColorU32(Context.TickContext, RowColor));
+
+		ImGui::TableSetColumnIndex(0);
+		PropertyWidget_DrawRowIndent(Context);
+		FImGui::OffsetCursorX(ImGui::GetStyle().IndentSpacing);
+		{
+			FImGuiNamedScope KeyScope{ "MapKey" };
+
+			float DesiredRowHeight = PropertyWidget_GetDesiredRowHeight(MapProperty->KeyProp);
+			FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - DesiredRowHeight) * 0.5f));
+
+			FImGuiPropertyDrawContext KeyPropContext = Context;
+			KeyPropContext.SetInnerProperty(MapProperty->KeyProp, PairPtr, PairPtr_CDO, Context.PropertyContainer);
+			PropertyWidget_DrawPropertyWidget(KeyPropContext, 0);
+		}
+
+		ImGui::TableSetColumnIndex(1);
+		{
+			FImGui::OffsetCursorX(ImGui::GetStyle().ItemSpacing.x);
+
+			FImGuiNamedScope KeyScope{ "MapValue" };
+
+			float DesiredRowHeight = PropertyWidget_GetDesiredRowHeight(MapProperty->ValueProp);
+			FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - DesiredRowHeight) * 0.5f));
+
+			FImGuiPropertyDrawContext ValuePropContext = Context;
+			ValuePropContext.SetInnerProperty(MapProperty->ValueProp, PairPtr, PairPtr_CDO, Context.PropertyContainer);
+			PropertyWidget_DrawPropertyWidget(ValuePropContext, 0);
+
+			ImGui::SameLine();
+
+			if (PropertyWidget_DrawContainerContextMenuWidget(Context, ArrayIndex))
+			{
+			}
+		}
+
+		ImGui::TableSetColumnIndex(2);
+		{
+			if (PropertyWidget_DrawResetIcon(Context, 0))
+			{
+			}
+		}
+	}
+
+	void PropertyWidget_DrawRowIndent(const FImGuiPropertyDrawContext& Context)
+	{
+		FImGuiTickScope TickScope{ Context.TickContext };
+
+		static const FSlateBrush* BackgroundBrush = FAppStyle::Get().GetBrush("DetailsView.CategoryMiddle");
+		static const FSlateBrush* DropShadowBrush = FAppStyle::Get().GetBrush("DetailsView.ArrayDropShadow");
+
+		ImGui::TablePushBackgroundChannel();
+		for (int32 i = 0; i < Context.IndentLevel; ++i)
+		{
+			FSlateColor BackgroundColor = GetRowBackgroundColor(i, ImGui::TableGetHoveredRow() == ImGui::TableGetRowIndex());
+
+			ImVec2 RectMin = ImGui::GetCursorScreenPos() + ImVec2(16.f * (float)i, -2.f);
+			ImVec2 RectMax = RectMin + ImVec2(16.f, Context.RowHeight);
+
+			FImGui::DrawSlateBrush(Context.TickContext, *BackgroundBrush, RectMin, RectMax, FImGui::GetSlateColorVec4(Context.TickContext, BackgroundColor));
+			FImGui::DrawSlateBrush(Context.TickContext, *DropShadowBrush, RectMin, RectMax);
+		}
+		ImGui::TablePopBackgroundChannel();
+
+		float RowStartX = ImGui::GetCursorPosX();
+		ImGui::Dummy(ImVec2(0.f, Context.RowHeight - 5.f)); ImGui::SameLine(); // HACK: ensure row height >= 27px
+
+		ImGui::SetCursorPosX(RowStartX + Context.IndentLevel * 16.f);
+	}
+
+	bool PropertyWidget_DrawResetIcon(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex)
+	{
+		const FProperty* Property = Context.Property;
+		void* PropertyContainer = Context.PropertyContainer;
+		const void* PropertyContainer_CDO = Context.PropertyContainer_CDO;
+
+		bool bDrawResetIcon = false;
+		if (IsStaticArrayProperty(Property) && ArrayIndex == INDEX_NONE)
+		{
+			// TODO: static array property requires manually checking all the elements
+			for (int32 ElementIndex = 0; ElementIndex < Property->ArrayDim; ++ElementIndex)
+			{
+				if (!IsPropertyIdentical(Property, PropertyContainer, PropertyContainer_CDO, ElementIndex))
+				{
+					bDrawResetIcon = true;
+					break;
+				}
+			}
+		}
+		else
+		{
+			bDrawResetIcon = !IsPropertyIdentical(Property, PropertyContainer, PropertyContainer_CDO, ArrayIndex);
+		}
+
+		if (!bDrawResetIcon)
+		{
+			return false;
+		}
+
+		FImGuiTickScope TickScope{ Context.TickContext };
+
+		FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - PropertyWidget_DefaultRowHeight) * 0.5f) + 2.f);
+		FImGui::OffsetCursorX(ImGui::GetColumnWidth() - 20.f);
+
+		auto ResetIcon = UImGuiSubsystem::Get()->RegisterOneFrameResource(IMGUI_ICON_BRUSH("PropertyWindow.DiffersFromDefault"), 16.f);
+		bool bReset = FImGui::Button(Context.TickContext, "Reset", ResetIcon, FImGui::GetHoverOnlyButtonStyle(), ImVec4(1.f, 1.f, 1.f, 1.f));
+		if (bReset)
+		{
+			ResetProperty(Property, PropertyContainer, PropertyContainer_CDO, ArrayIndex);
+		}
+
+		return bReset;
+	}
+
+	bool PropertyWidget_DrawContainerContextMenuWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex)
+	{
+		const FProperty* OwnerProperty = Context.Property->GetOwner<FProperty>();
+		const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(OwnerProperty);
+		const FSetProperty* SetProperty = CastField<FSetProperty>(OwnerProperty);
+		const FMapProperty* MapProperty = CastField<FMapProperty>(OwnerProperty);
+		if (!ArrayProperty && !SetProperty && !MapProperty)
+		{
+			return false;
+		}
+
+		FImGui::OffsetCursorX(-ImGui::GetStyle().ItemSpacing.x * 0.5f);
+		FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - PropertyWidget_DefaultRowHeight) * 0.5f) + 1.f);
+
+		auto ContextMenuIcon = UImGuiSubsystem::Get()->RegisterOneFrameResource(IMGUI_ICON_BRUSH("Icons.ChevronDown"), 16.f);
+		if (FImGui::Button(Context.TickContext, "ContextMenu", ContextMenuIcon, FImGui::GetSimpleButtonStyle(), ImVec4(6.f, 1.f, 6.f, 1.f)))
+		{
+			ImGui::OpenPopup("ContextMenuPopup");
+		}
+
+		bool bInsert = false;
+		bool bDuplicate = false;
+		bool bDelete = false;
+		FImGui::PushComboListViewDropdownStyle(Context.TickContext, true);
+		if (ImGui::BeginPopupContextItem("ContextMenuPopup"))
+		{
+			FImGui::BeginComboListViewDropdownBody(Context.TickContext);
+			ImGui::PushFont(nullptr, 15.f);
+
+			auto SelectableItem = [](const char* Text)
+				{
+					FImGuiNamedScope LocalScope{ Text };
+
+					float CursorPosX = ImGui::GetCursorPosX();
+					bool bSelected = ImGui::Selectable("", false);
+
+					ImGui::SameLine(); ImGui::SetCursorPosX(CursorPosX + ImGui::GetStyle().ItemSpacing.x);
+					ImGui::TextUnformatted(Text);
+					ImGui::SameLine(); ImGui::Dummy(ImVec2());
+
+					return bSelected;
+				};
+
+			ImGui::Dummy(ImVec2());
+			if (ArrayProperty)
+			{
+				bInsert = SelectableItem("    Insert    ");
+				bDelete = SelectableItem("    Delete    ");
+				bDuplicate = SelectableItem("    Duplicate    ");
+			}
+			else
+			{
+				bDelete = SelectableItem("    Delete    ");
+			}
+			ImGui::Dummy(ImVec2());
+
+			ImGui::PopFont();
+			FImGui::EndComboListViewDropdownBody(Context.TickContext);
+
+			ImGui::EndPopup();
+		}
+		FImGui::PopComboListViewDropdownStyle(Context.TickContext);
+
+		if (bInsert)
+		{
+			ImGuiPropertyWidgetUtils::QueueInsertOperation(ArrayProperty, Context.OwnerPropertyContainer, ArrayIndex);
+		}
+		if (bDelete)
+		{
+			ImGuiPropertyWidgetUtils::QueueDeleteOperation(OwnerProperty, Context.OwnerPropertyContainer, ArrayIndex);
+		}
+		if (bDuplicate)
+		{
+			ImGuiPropertyWidgetUtils::QueueDuplicateOperation(ArrayProperty, Context.OwnerPropertyContainer, ArrayIndex);
+		}
+
+		return bInsert || bDuplicate || bDelete;
+	}
+
+	bool PropertyWidget_BeginPropertyHeaderRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex)
+	{
+		FImGuiTickScope TickScope{ Context.TickContext };
+
+		ImGui::TableNextRow();
+		const bool bIsRowHovered = ImGui::TableGetHoveredRow() == ImGui::TableGetRowIndex();
+
+		FSlateColor RowColor = GetRowBackgroundColor(Context.IndentLevel, bIsRowHovered);
+		ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, FImGui::GetSlateColorU32(Context.TickContext, RowColor));
+
+		ImGui::TableSetColumnIndex(0);
+		PropertyWidget_DrawRowIndent(Context);
+		ImRect RowRect;
+		RowRect.Min.x = ImGui::GetCursorScreenPos().x;
+		RowRect.Min.y = ImGui::GetCurrentTable()->RowPosY1 + 1.f;
+		RowRect.Max.x = ImGui::GetCurrentWindow()->ParentWorkRect.Max.x;
+		RowRect.Max.y = RowRect.Min.y + Context.RowHeight;
+
+		if (DrawArrayReorderButton(Context, ArrayIndex, RowRect))
+		{
+		}
+
+		float CursorX = ImGui::GetCursorPosX();
+
+		bool bShowChildProperties = false;
+		//ImGui::BeginGroup();
+		{
+			float OriginalWorkRectMinX = ImGui::GetCurrentWindow()->ParentWorkRect.Min.x;
+			ImGui::GetCurrentWindow()->ParentWorkRect.Min.x = ImGui::GetCursorScreenPos().x;
+			ImGui::SetCursorPosX(CursorX + 3.f);
+
+			ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding, ImGui::GetStyle().FramePadding.y + (Context.RowHeight - PropertyWidget_DefaultRowHeight) * 0.5f);
+			bShowChildProperties = ImGui::CollapsingHeader("##Header", ImGuiTreeNodeFlags_AllowOverlap | ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_OpenOnArrow);
+			ImGui::PopStyleVar();
+			ImGui::GetCurrentWindow()->ParentWorkRect.Min.x = OriginalWorkRectMinX;
+
+			// HACK: ensure base offset is consistent with `PropertyWidget_BeginPropertyWidgetRow`
+			// We modify FramePadding just to align the header widget correctly, we don't care about line size
+			ImGui::GetCurrentWindow()->DC.PrevLineTextBaseOffset = ImGui::GetStyle().FramePadding.y;
+		}
+		//ImGui::EndGroup();
+
+		ImGui::SameLine();
+		ImGui::SetCursorPosX(CursorX + ImGui::GetStyle().IndentSpacing);
+
+		return bShowChildProperties;
+	}
+
+	void PropertyWidget_BeginPropertyWidgetRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex)
+	{
+		FImGuiTickScope TickScope{ Context.TickContext };
+
+		ImGui::TableNextRow();
+		const bool bIsRowHovered = ImGui::TableGetHoveredRow() == ImGui::TableGetRowIndex();
+
+		FSlateColor RowColor = GetRowBackgroundColor(Context.IndentLevel, bIsRowHovered);
+		ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, FImGui::GetSlateColorU32(Context.TickContext, RowColor));
+
+		ImGui::TableSetColumnIndex(0);
+		PropertyWidget_DrawRowIndent(Context);
+		ImRect RowRect;
+		RowRect.Min.x = ImGui::GetCursorScreenPos().x;
+		RowRect.Min.y = ImGui::GetCurrentTable()->RowPosY1 + 1.f;
+		RowRect.Max.x = ImGui::GetCurrentWindow()->ParentWorkRect.Max.x;
+		RowRect.Max.y = RowRect.Min.y + Context.RowHeight;
+
+		if (DrawArrayReorderButton(Context, ArrayIndex, RowRect))
+		{
+		}
+
+		FImGui::OffsetCursorX(ImGui::GetStyle().IndentSpacing);
+	}
+
+	bool PropertyWidget_DrawCollapsingHeaderRow(const FImGuiPropertyDrawContext& Context, const char* Label, const FSlateColor& RowColor, const FSlateColor& RowColorHovered, uint32 TextColor)
+	{
+		FImGuiTickScope TickScope{ Context.TickContext };
+
+		FImGuiScopedStyleEdit Style
+		{
+			ImGuiCol_Text, TextColor
+		};
+
+		ImGui::TableNextRow();
+		const bool bIsRowHovered = ImGui::TableGetHoveredRow() == ImGui::TableGetRowIndex();
+
+		ImGui::TableSetColumnIndex(0);
+
+		auto OffsetX = FImGui::TableBeginContentSpanningAllColumns();
+
+		PropertyWidget_DrawRowIndent(Context);
+
+		ImRect Rect;
+		Rect.Min = ImVec2(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y - 2.f);
+		Rect.Max = ImVec2(ImGui::GetCurrentTable()->BgClipRect.Max.x, Rect.Min.y + PropertyWidget_DefaultRowHeight);
+		ImGui::GetWindowDrawList()->AddRectFilled(Rect.Min, Rect.Max, FImGui::GetSlateColorU32(Context.TickContext, bIsRowHovered ? RowColor : RowColorHovered));
+
+		bool bOpen = ImGui::CollapsingHeader(Label, ImGuiTreeNodeFlags_SpanAvailWidth);
+
+		FImGui::TableEndContentSpanningAllColumns(OffsetX);
+
+		return bOpen;
+	}
+
+	void PropertyWidget_DrawRow(FImGuiPropertyDrawContext Context, int32 ArrayIndex)
+	{
+		FImGuiTickScope TickScope{ Context.TickContext };
+
+		const FProperty* Property = Context.Property;
+
+		bool bIsMapKeyProp = Property->GetOwner<FMapProperty>() != nullptr && ArrayIndex != INDEX_NONE;
+
+		if (IsStaticArrayProperty(Property) && ArrayIndex == INDEX_NONE)
+		{
+			FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
+
+			if (PropertyWidget_DrawPropertyHeaderRow(Context, ArrayIndex))
+			{
+				Context.IndentLevel += 1;
+				Context.RowHeight = PropertyWidget_GetDesiredRowHeight(Property);
+
+				for (int32 ElementIndex = 0; ElementIndex < Property->ArrayDim; ++ElementIndex)
+				{
+					FImGuiNamedScope ElementScope{ ElementIndex };
+					PropertyWidget_DrawRow(Context, ElementIndex);
+				}
+			}
+		}
+		else if (const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(Property))
+		{
+			FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
+
+			void* ArrayContainer = ArrayProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer);
+			const void* ArrayContainer_CDO = Context.PropertyContainer_CDO ? ArrayProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO) : nullptr;
+			FScriptArrayHelper ArrayHelper(ArrayProperty, ArrayContainer);
+			FScriptArrayHelper ArrayHelper_CDO(ArrayProperty, ArrayContainer_CDO);
+			if (ArrayHelper.Num() == 0)
+			{
+				DrawPropertyHeader_EmptyContainer(Context, FContainerHelperArg(TInPlaceType<FScriptArrayHelper>(), ArrayHelper));
+			}
+			else if (PropertyWidget_DrawPropertyHeaderRow(Context, ArrayIndex))
+			{
+				FImGuiPropertyDrawContext ElementPropContext = Context;
+				ElementPropContext.SetInnerProperty(ArrayProperty->Inner, nullptr, nullptr, ArrayContainer);
+
+				for (int32 ElementIndex = 0; ElementIndex < ArrayHelper.Num(); ++ElementIndex)
+				{
+					FImGuiNamedScope ElementScope{ ElementIndex };
+
+					ElementPropContext.PropertyContainer = ArrayHelper.GetElementPtr(ElementIndex);
+					ElementPropContext.PropertyContainer_CDO = !ArrayHelper_CDO.IsValidIndex(ElementIndex) ? nullptr : ArrayHelper_CDO.GetElementPtr(ElementIndex);
+					PropertyWidget_DrawRow(ElementPropContext, ElementIndex);
+				}
+			}
+		}
+		else if (const FSetProperty* SetProperty = CastField<FSetProperty>(Property))
+		{
+			FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
+
+			void* SetContainer = SetProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer);
+			const void* SetContainer_CDO = !Context.PropertyContainer_CDO ? nullptr : SetProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO);
+			FScriptSetHelper SetHelper(SetProperty, SetContainer);
+			FScriptSetHelper SetHelper_CDO(SetProperty, SetContainer_CDO);
+			if (SetHelper.Num() == 0)
+			{
+				DrawPropertyHeader_EmptyContainer(Context, FContainerHelperArg(TInPlaceType<FScriptSetHelper>(), SetHelper));
+			}
+			else if (PropertyWidget_DrawPropertyHeaderRow(Context, ArrayIndex))
+			{
+				FImGuiPropertyDrawContext ElementPropContext = Context;
+				ElementPropContext.SetInnerProperty(SetProperty->ElementProp, nullptr, nullptr, SetContainer);
+
+				for (int32 ElementIndex = 0; ElementIndex < SetHelper.GetMaxIndex(); ++ElementIndex)
+				{
+					if (!SetHelper.IsValidIndex(ElementIndex))
+					{
+						continue;
+					}
+
+					FImGuiNamedScope ElementScope{ ElementIndex };
+
+					ElementPropContext.PropertyContainer = SetHelper.GetElementPtr(ElementIndex);
+					ElementPropContext.PropertyContainer_CDO = !SetHelper_CDO.IsValidIndex(ElementIndex) ? nullptr : SetHelper_CDO.GetElementPtr(ElementIndex);
+					PropertyWidget_DrawRow(ElementPropContext, ElementIndex);
+				}
+			}
+		}
+		else if (const FMapProperty* MapProperty = CastField<FMapProperty>(Property))
+		{
+			FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
+
+			void* MapContainer = MapProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer);
+			const void* MapContainer_CDO = !Context.PropertyContainer_CDO ? nullptr : MapProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO);
+			FScriptMapHelper MapHelper(MapProperty, MapContainer);
+			FScriptMapHelper MapHelper_CDO(MapProperty, MapContainer_CDO);
+			if (MapHelper.Num() == 0)
+			{
+				DrawPropertyHeader_EmptyContainer(Context, FContainerHelperArg(TInPlaceType<FScriptMapHelper>(), MapHelper));
+			}
+			else if (PropertyWidget_DrawPropertyHeaderRow(Context, ArrayIndex))
+			{
+				FImGuiPropertyDrawContext ElementPropContext = Context;
+				ElementPropContext.SetInnerProperty(MapProperty->KeyProp, nullptr, nullptr, MapContainer);
+				ElementPropContext.RowHeight = PropertyWidget_DefaultRowHeight;
+
+				for (int32 ElementIndex = 0; ElementIndex < MapHelper.GetMaxIndex(); ++ElementIndex)
+				{
+					if (!MapHelper.IsValidIndex(ElementIndex))
+					{
+						continue;
+					}
+
+					FImGuiNamedScope ElementScope{ ElementIndex };
+
+					ElementPropContext.PropertyContainer = MapHelper.GetPairPtr(ElementIndex);
+					ElementPropContext.PropertyContainer_CDO = !MapHelper_CDO.IsValidIndex(ElementIndex) ? nullptr : MapHelper_CDO.GetPairPtr(ElementIndex);
+					PropertyWidget_DrawRow(ElementPropContext, ElementIndex);
+				}
+			}
+		}
+		else if (const FStructProperty* StructProperty = CastField<FStructProperty>(Property); StructProperty && !bIsMapKeyProp)
+		{
+			FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
+
+			FImGuiPropertyDrawContext SructPropContext = Context;
+			SructPropContext.RowHeight = PropertyWidget_GetDesiredRowHeight(Property);
+			DrawStructProperty(SructPropContext, StructProperty, ArrayIndex);
+		}
+		else
+		{
+			if (const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>(); OwnerMapProperty && ArrayIndex != INDEX_NONE)
+			{
+				DrawPropertyRow_Map(Context, ArrayIndex);
+			}
+			else
+			{
+				FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
+				PropertyWidget_DrawPropertyWidgetRow(Context, ArrayIndex);
+			}
+		}
+	}
+
+	bool PropertyWidget_DrawPropertyHeaderRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex)
+	{
+		const FProperty* Property = Context.Property;
+		bool bIsMapKeyProperty = false;
+		bool bIsMapValueProperty = false;
+		bool bMergeValuePropertyHeader = false;
+		const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>();
+		const FProperty* PropertyForStruct = Property;
+		if (OwnerMapProperty)
+		{
+			bIsMapKeyProperty = OwnerMapProperty->KeyProp == Property;
+			bIsMapValueProperty = OwnerMapProperty->ValueProp == Property;
+			bMergeValuePropertyHeader = bIsMapKeyProperty && (CastField<FStructProperty>(OwnerMapProperty->KeyProp) == nullptr) && (CastField<FStructProperty>(OwnerMapProperty->ValueProp) != nullptr);
+			if (bMergeValuePropertyHeader)
+			{
+				PropertyForStruct = OwnerMapProperty->ValueProp;
+			}
+		}
+
+		const FStructProperty* StructProperty = CastField<FStructProperty>(PropertyForStruct);
+		FImGuiPropertyTypeCustomization* PropertyCustomization = StructProperty ? PropertyTypeCustomizations.Find(StructProperty->Struct->GetFName()) : nullptr;
+
+		bool bShowChildProperties = false;
+		if (bMergeValuePropertyHeader)
+		{
+			if (PropertyCustomization && PropertyCustomization->CustomHeaderContentFunc)
+			{
+				bShowChildProperties = PropertyCustomization->CustomHeaderContentFunc(Context, ArrayIndex, true);
+				if (!ImGui::GetCurrentWindow()->DC.IsSameLine)
+				{
+					ImGui::SameLine();
+				}
+			}
+			else
+			{
+				bShowChildProperties = PropertyWidget_BeginPropertyHeaderRow(Context, ArrayIndex);
+			}
+
+			FImGuiPropertyDrawContext KeyPropContext = Context;
+			KeyPropContext.SetInnerProperty(
+				OwnerMapProperty->KeyProp,
+				OwnerMapProperty->KeyProp->ContainerPtrToValuePtr<void>(Context.PropertyContainer),
+				OwnerMapProperty->KeyProp->ContainerPtrToValuePtr<void>(Context.PropertyContainer), Context.OwnerPropertyContainer);
+			if (KeyPropContext.RowHeight != Context.RowHeight)
+			{
+				// inline header row height should always be greater than equal to key widget height
+				ensure(Context.RowHeight > KeyPropContext.RowHeight);
+
+				FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - KeyPropContext.RowHeight) * 0.5f));
+				KeyPropContext.RowHeight = Context.RowHeight;
+			}
+			PropertyWidget_DrawPropertyWidget(KeyPropContext, 0);
+		}
+		else if (PropertyCustomization && PropertyCustomization->CustomHeaderContentFunc)
+		{
+			bShowChildProperties = PropertyCustomization->CustomHeaderContentFunc(Context, ArrayIndex, false);
+			// NOTE: no need for `ImGui::SameLine()` as this is the last element in this column
+		}
+		else
+		{
+			bShowChildProperties = PropertyWidget_BeginPropertyHeaderRow(Context, ArrayIndex);
+
+			char LabelBuffer[128] = { 0 };
+			if (bIsMapKeyProperty || bIsMapValueProperty)
+			{
+				if (bMergeValuePropertyHeader)
+				{
+					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "##Key");
+				}
+				else
+				{
+					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s (%s)", bIsMapKeyProperty ? "Key" : "Value", TCHAR_TO_UTF8(*Property->GetCPPType()));
+				}
+			}
+			else
+			{
+				if (ArrayIndex == INDEX_NONE)
+				{
+					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s", TCHAR_TO_UTF8(*Property->GetName()));
+				}
+				else
+				{
+					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "Index [ %i ]", ArrayIndex);
+				}
+			}
+
+			FImGui::TextBlock(LabelBuffer);
+		}
+
+		ImGui::TableSetColumnIndex(1);
+		{
+			FImGui::OffsetCursorX(ImGui::GetStyle().ItemSpacing.x);
+
+			if (IsStaticArrayProperty(Property) && ArrayIndex == INDEX_NONE)
+			{
+				FImGui::TextBlockf("%i Array elements", Property->ArrayDim);
+			}
+			else if (const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(Property))
+			{
+				FScriptArrayHelper ArrayHelper(ArrayProperty, ArrayProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer));
+				if (DrawContainerHeaderWidget(Context, FContainerHelperArg(TInPlaceType<FScriptArrayHelper>(), ArrayHelper)))
+				{
+
+				}
+			}
+			else if (const FSetProperty* SetProperty = CastField<FSetProperty>(Property))
+			{
+				FScriptSetHelper SetHelper(SetProperty, SetProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer));
+				if (DrawContainerHeaderWidget(Context, FContainerHelperArg(TInPlaceType<FScriptSetHelper>(), SetHelper)))
+				{
+				}
+			}
+			else if (const FMapProperty* MapProperty = CastField<FMapProperty>(Property))
+			{
+				FScriptMapHelper MapHelper(MapProperty, MapProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer));
+				if (DrawContainerHeaderWidget(Context, FContainerHelperArg(TInPlaceType<FScriptMapHelper>(), MapHelper)))
+				{
+				}
+			}
+			else if (StructProperty)
+			{
+				if (PropertyCustomization && PropertyCustomization->CustomValueContentFunc)
+				{
+					PropertyCustomization->CustomValueContentFunc(Context, ArrayIndex);
+				}
+				else
+				{
+					ImGui::BeginGroup();
+					FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - PropertyWidget_DefaultRowHeight) * 0.5f));
+
+					int32 MemberCount = 0;
+					for (TFieldIterator<FProperty> It(StructProperty->Struct); It; ++It)
+					{
+						MemberCount++;
+					}
+					FImGui::TextBlockf(MemberCount > 1 ? "%i members" : "%i member", MemberCount);
+
+					ImGui::EndGroup();
+				}
+
+				ImGui::SameLine();
+
+				if (PropertyWidget_DrawContainerContextMenuWidget(Context, ArrayIndex))
+				{
+				}
+			}
+		}
+
+		ImGui::TableSetColumnIndex(2);
+		{
+			if (PropertyWidget_DrawResetIcon(Context, IsStaticArrayProperty(Property) ? ArrayIndex : 0))
+			{
+				if (bMergeValuePropertyHeader)
+				{
+					ResetProperty(PropertyForStruct, Context.PropertyContainer, Context.PropertyContainer_CDO, ArrayIndex);
+				}
+			}
+		}
+
+		return bShowChildProperties;
+	}
+
+	void PropertyWidget_DrawPropertyWidgetRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex)
+	{
+		PropertyWidget_BeginPropertyWidgetRow(Context, ArrayIndex);
+
+		const FProperty* Property = Context.Property;
+		char LabelBuffer[128] = { 0 };
+		{
+			bool bIsMapKeyProperty = false;
+			bool bIsMapValueProperty = false;
+			bool bMergeValuePropertyHeader = false;
+			const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>();
+			if (OwnerMapProperty)
+			{
+				bIsMapKeyProperty = OwnerMapProperty->KeyProp == Property;
+				bIsMapValueProperty = OwnerMapProperty->ValueProp == Property;
+				bMergeValuePropertyHeader = bIsMapKeyProperty && (CastField<FStructProperty>(OwnerMapProperty->KeyProp) == nullptr) && (CastField<FStructProperty>(OwnerMapProperty->ValueProp) != nullptr);
+			}
+
+			if (bIsMapKeyProperty || bIsMapValueProperty)
+			{
+				if (bMergeValuePropertyHeader)
+				{
+					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "##Key");
+				}
+				else
+				{
+					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s (%s)", bIsMapKeyProperty ? "Key" : "Value", TCHAR_TO_UTF8(*Property->GetCPPType()));
+				}
+			}
+			else
+			{
+				if (ArrayIndex == INDEX_NONE)
+				{
+					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s", TCHAR_TO_UTF8(*Property->GetName()));
+				}
+				else
+				{
+					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "Index [ %i ]", ArrayIndex);
+				}
+			}
+		}
+
+		{
+			FImGui::TextBlock(LabelBuffer);
+		}
+
+		ImGui::TableSetColumnIndex(1);
+		{
+			FImGui::OffsetCursorX(ImGui::GetStyle().ItemSpacing.x);
+
+			PropertyWidget_DrawPropertyWidget(Context, IsStaticArrayProperty(Property) ? ArrayIndex : INDEX_NONE);
+
+			ImGui::SameLine();
+
+			if (PropertyWidget_DrawContainerContextMenuWidget(Context, ArrayIndex))
+			{
+			}
+		}
+
+		ImGui::TableSetColumnIndex(2);
+		{
+			if (PropertyWidget_DrawResetIcon(Context, IsStaticArrayProperty(Property) ? ArrayIndex : 0))
+			{
+
+			}
+		}
+	}
+
+	// TODO: this is all very hacky atm
+	// Need to handle defer edits, handling set/map collisions, more property types...
+	TMap<uint32, FImGuiClassPicker> ClassPickers;
+	TMap<uint32, FImGuiAssetPicker> AssetPickers;
+	bool PropertyWidget_DrawPropertyWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex)
+	{
+		FImGuiTickScope TickScope{ Context.TickContext };
+
+		ArrayIndex = FMath::Max(0, ArrayIndex);
+
+		bool bModified = false;
+
+		static char StringBuffer[128] = { 0 };
+
+		FImGuiTickContext* TickContext = Context.TickContext;
+		const FProperty* Property = Context.Property;
+		void* Container = Context.PropertyContainer;
+
+		if (DoesPropertySupportComboWidget(Property))
+		{
+			ImGui::SetNextItemWidth(128);
+			bModified = FImGui::PropertyComboWidget(TickContext, Context.Object, Context.Property, Context.PropertyContainer, ArrayIndex);
+		}
+		else if (const FStrProperty* StrProperty = CastField<FStrProperty>(Property))
+		{
+			const FString& PropertyValue = StrProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
+			FAnsiString PropertyValueANSI = TCHAR_TO_UTF8(*PropertyValue);
+			FMemory::Memcpy(StringBuffer, *PropertyValueANSI, PropertyValueANSI.Len() + 1);
+
+			ImGui::SetNextItemWidth(128);
+			ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding, 4.5f);
+			ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.f);
+			ImGui::PushStyleColor(ImGuiCol_Text, 0xffffffff);
+			bModified = FImGui::EditableTextBox("##String", nullptr, StringBuffer, sizeof(StringBuffer));
+			if (bModified)
+			{
+				FString NewValue = UTF8_TO_TCHAR(StringBuffer);
+				StrProperty->SetPropertyValue_InContainer(Container, NewValue, ArrayIndex);
+			}
+			ImGui::PopStyleVar(2);
+			ImGui::PopStyleColor();
+		}
+		else if (const FNameProperty* NameProperty = CastField<FNameProperty>(Property))
+		{
+			FName PropertyValue = NameProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
+			FAnsiString PropertyValueANSI = TCHAR_TO_UTF8(*PropertyValue.ToString());
+			FMemory::Memcpy(StringBuffer, *PropertyValueANSI, PropertyValueANSI.Len() + 1);
+
+			ImGui::SetNextItemWidth(128);
+			ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding, 4.5f);
+			ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.f);
+			ImGui::PushStyleColor(ImGuiCol_Text, 0xffffffff);
+			static char Buf[128] = { 0 };
+			bModified = FImGui::EditableTextBox("##Name", nullptr, StringBuffer, sizeof(StringBuffer));
+			if (bModified)
+			{
+				FName NewValue = FName(StringBuffer);
+				NameProperty->SetPropertyValue_InContainer(Container, NewValue, ArrayIndex);
+			}
+			ImGui::PopStyleVar(2);
+			ImGui::PopStyleColor();
+		}
+		else if (const FTextProperty* TextProperty = CastField<FTextProperty>(Property))
+		{
+			FText PropertyValue = TextProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
+			FAnsiString PropertyValueANSI = TCHAR_TO_UTF8(*PropertyValue.ToString());
+			FMemory::Memcpy(StringBuffer, *PropertyValueANSI, PropertyValueANSI.Len() + 1);
+
+			ImGui::SetNextItemWidth(128);
+			ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding, 4.5f);
+			ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.f);
+			ImGui::PushStyleColor(ImGuiCol_Text, 0xffffffff);
+			static char Buf[128] = { 0 };
+			bModified = FImGui::EditableTextBox("##Text", nullptr, StringBuffer, sizeof(StringBuffer));
+			if (bModified)
+			{
+				FText NewValue = FText::FromString(StringBuffer);
+				TextProperty->SetPropertyValue_InContainer(Container, NewValue, ArrayIndex);
+			}
+			ImGui::PopStyleVar(2);
+			ImGui::PopStyleColor();
+		}
+		else if (const FFloatProperty* FloatProperty = CastField<FFloatProperty>(Property))
+		{
+			float PropertyValue = FloatProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
+
+			ImGui::SetNextItemWidth(128);
+			ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding, 2.f);
+			ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.f);
+			ImGui::PushStyleColor(ImGuiCol_Text, 0xffffffff);
+			auto Style = FAppStyle::Get().GetWidgetStyle<FSpinBoxStyle>("SpinBox");
+			bModified = FImGui::SpinBox("##Float", PropertyValue, Style);
+			if (bModified)
+			{
+				FloatProperty->SetPropertyValue_InContainer(Container, PropertyValue, ArrayIndex);
+			}
+			ImGui::PopStyleVar(2);
+			ImGui::PopStyleColor();
+		}
+		else if (const FIntProperty* IntProperty = CastField<FIntProperty>(Property))
+		{
+			int32 PropertyValue = IntProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
+
+			ImGui::SetNextItemWidth(128);
+			ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding, 2.f);
+			ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.f);
+			ImGui::PushStyleColor(ImGuiCol_Text, 0xffffffff);
+			auto Style = FAppStyle::Get().GetWidgetStyle<FSpinBoxStyle>("SpinBox");
+			bModified = FImGui::SpinBox("##Int", PropertyValue, Style);
+			if (bModified)
+			{
+				IntProperty->SetPropertyValue_InContainer(Container, PropertyValue, ArrayIndex);
+			}
+			ImGui::PopStyleVar(2);
+			ImGui::PopStyleColor();
+		}
+		else if (const FBoolProperty* BoolProperty = CastField<FBoolProperty>(Property))
+		{
+			bool Value = BoolProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
+
+			ImGui::SetNextItemWidth(128);
+			FImGui::OffsetCursorY(1.f);
+			bModified = FImGui::CheckBox(TickContext, "##Bool", &Value, FImGui::GetCheckBoxStyle());
+			if (bModified)
+			{
+				BoolProperty->SetPropertyValue_InContainer(Container, Value, ArrayIndex);
+			}
+		}
+		else if (const FClassProperty* ClassProperty = CastField<FClassProperty>(Property))
+		{
+			uint32 Key = HashCombine(ArrayIndex, HashCombine(GetTypeHash(Property), GetTypeHash(Container)));
+			auto* ClassPicker = ClassPickers.Find(Key);
+			if (!ClassPicker)
+			{
+				ClassPicker = &ClassPickers.Add(Key, FImGuiClassPicker::MakeWidget(ClassProperty->MetaClass.Get()));
+			}
+
+			UClass* PropertyValue = Cast<UClass>(ClassProperty->GetObjectPropertyValue_InContainer(Container, ArrayIndex));
+
+			bModified = ClassPicker->Draw(TickContext, "##Class", PropertyValue);
+			if (bModified)
+			{
+				ClassProperty->SetObjectPropertyValue_InContainer(Container, PropertyValue, ArrayIndex);
+			}
+		}
+		else if (const FObjectPropertyBase* ObjectProperty = CastField<FObjectPropertyBase>(Property))
+		{
+			uint32 Key = HashCombine(ArrayIndex, HashCombine(GetTypeHash(Property), GetTypeHash(Container)));
+			auto* AssetPicker = AssetPickers.Find(Key);
+			if (!AssetPicker)
+			{
+				AssetPicker = &AssetPickers.Add(Key, FImGuiAssetPicker::MakeWidget(ObjectProperty->PropertyClass.Get()));
+			}
+
+			UObject* PropertyValue = ObjectProperty->GetObjectPropertyValue_InContainer(Container, ArrayIndex);
+
+			bModified = AssetPicker->Draw(TickContext, "##Asset", PropertyValue, EImGuiAssetPickerFlags::None);
+			if (bModified)
+			{
+				ObjectProperty->SetObjectPropertyValue_InContainer(Container, PropertyValue, ArrayIndex);
+			}
+		}
+		else
+		{
+			FImGui::TextBlock("NOT IMPLEMENTED!");
+		}
+
+		return bModified;
+	}
+}
