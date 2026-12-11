@@ -36,7 +36,13 @@ namespace FImGui
 			ImGui::Dummy(ImVec2(0, padding)); // <padding top>
 
 			ImGui::Dummy(ImVec2(padding, 0.f)); ImGui::SameLine(); // <padding left>
-			FImGui::Image(WarningIcon, col); ImGui::SameLine(); ImGui::TextUnformatted(message); // <content>
+
+			FImGui::Image(WarningIcon, col);
+			ImGui::SameLine();
+			ImGui::PushTextWrapPos(ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x - ImGui::GetWindowPos().x - padding - ImGui::GetStyle().ItemSpacing.x);
+			ImGui::TextUnformatted(message);
+			ImGui::PopTextWrapPos();
+
 			ImGui::SameLine(); ImGui::Dummy(ImVec2(padding, 0.f)); // <padding right>
 
 			ImGui::Dummy(ImVec2(0, padding)); // <padding bottom>
@@ -56,14 +62,13 @@ namespace FImGui
 		FImGuiTickScope TickScope{ context };
 
 		UImGuiSubsystem* ImGuiSubsystem = UImGuiSubsystem::Get();
-		const float GlobalScale = ImGui::GetStyle().FontScaleMain;
 
 		const FImGuiImageBindingParams VerticalImage = ImGuiSubsystem->RegisterOneFrameResource(IMGUI_ICON_BRUSH("ImTex.DashLine.Vertical"));
 		const FImGuiImageBindingParams HorizontalImage = ImGuiSubsystem->RegisterOneFrameResource(IMGUI_ICON_BRUSH("ImTex.DashLine.Horizontal"));
 		const FImGuiImageBindingParams BackgroundImage = ImGuiSubsystem->RegisterOneFrameResource(IMGUI_ICON_BRUSH("ImTex.DropDropArea.Background"));
 
 		// TODO: scaling the UVs a bit to remove rounded corners (ideally should be using a different texture)
-		ImGui::GetWindowDrawList()->AddImage(BackgroundImage.Id, p_min, p_max, BackgroundImage.UV0 + ImVec2(0.001f, 0.001f), BackgroundImage.UV1 - ImVec2(0.001f, 0.001f), tint_col);
+		ImGui::GetWindowDrawList()->AddImage(BackgroundImage.Id, p_min, p_max, BackgroundImage.UV0, BackgroundImage.UV1, tint_col);
 
 		if (border_size > 0.f)
 		{
