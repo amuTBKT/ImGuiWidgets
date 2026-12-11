@@ -465,6 +465,10 @@ bool FImGuiAssetPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 	FImGuiNamedScope WidgetScope{ Label };
 
 	const bool bDrawCompactWidget = EnumHasAnyFlags(Flags, EImGuiAssetPickerFlags::DisablePreview);
+	const bool bShowResetIcon = EnumHasAnyFlags(Flags, EImGuiAssetPickerFlags::ShowResetIcon);
+
+	// NOTE: combo widget should inherit the font size set by user but rest of the widget uses a fixed size of 15px
+	const float OriginalFontSize = ImGui::GetFontSize();
 
 	auto& AssetContainer = AssetPickerUtils::GetAssetContainer(AssetClassPath);
 	const auto& AvailableAssets = AssetContainer.GetAvailableAssets();
@@ -859,7 +863,7 @@ bool FImGuiAssetPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 
 	auto Add_AssetViewer = [&](FSoftObjectPtr& InOutSoftAssetPtr) -> ImVec2
 	{
-		const float AssetViewerComboxBoxWidth = FMath::Clamp(256.f * GlobalScale, 70.f * GlobalScale, ImGui::GetContentRegionAvail().x - (bDrawCompactWidget ? 75.f : 32.f) * GlobalScale);
+		const float AssetViewerComboxBoxWidth = FMath::Clamp(256.f * GlobalScale, 70.f * GlobalScale, ImGui::GetContentRegionAvail().x - (bDrawCompactWidget ? 50.f : 0.f) * GlobalScale);
 		constexpr int32 PreviewTextCapacity = 64;
 		const int32 PreviewTextMaxLength = FMath::Clamp(FMath::CeilToInt(1.75f * AssetViewerComboxBoxWidth / ImGui::GetFontSize()) - 1, 4, PreviewTextCapacity);
 
@@ -884,9 +888,17 @@ bool FImGuiAssetPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 		{
 			ImGui::SetNextItemWidth(AssetViewerComboxBoxWidth);
 			ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.f, 0.5f));
+			if (OriginalFontSize != 15.f)
+			{
+				ImGui::PushFont(nullptr, OriginalFontSize);
+			}
 			if (FImGui::ComboButton(Context, "##PopupButton", TCHAR_TO_UTF8(*PreviewText), FImGui::GetComboButtonStyle()))
 			{
 				ImGui::OpenPopup(AssetViewerPopupName);
+			}
+			if (OriginalFontSize != 15.f)
+			{
+				ImGui::PopFont();
 			}
 			ImGui::PopStyleVar();
 			if (!SelectedSoftAssetPtr.IsNull() && ImGui::IsItemHovered(ImGuiHoveredFlags_Stationary | ImGuiHoveredFlags_NoSharedDelay | ImGuiHoveredFlags_DelayNormal))
@@ -926,6 +938,10 @@ bool FImGuiAssetPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 		return ComboBoxSize;
 	};
 
+	if (OriginalFontSize != 15.f)
+	{
+		ImGui::PushFont(nullptr, 15.f);
+	}
 	ImRect AssetDragDropArea;
 	{
 		ImGui::BeginGroup();
@@ -967,12 +983,18 @@ bool FImGuiAssetPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 
 				ImGui::PopStyleVar(2);
 #endif
+				if (!bShowResetIcon)
+				{
+					ImGui::SameLine();
+					ImGui::Dummy(ImVec2());
+				}
+
 			}
 			ImGui::EndGroup();
 			AssetDragDropArea = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
 
 			// reset icon
-			if (!SelectedSoftAssetPtr.IsNull())
+			if (bShowResetIcon && !SelectedSoftAssetPtr.IsNull())
 			{
 				ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2());
 				ImGui::PushStyleVarX(ImGuiStyleVar_ItemSpacing, 4.f);
@@ -992,7 +1014,7 @@ bool FImGuiAssetPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 			if (FCStringAnsi::Strstr(Label, "##") == nullptr)
 			{
 				ImGui::BeginGroup();
-				ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 25.f * GlobalScale - ImGui::GetFontSize() * 0.5f);
+				ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 29.f * GlobalScale - ImGui::GetFontSize() * 0.5f);
 				ImGui::TextUnformatted(Label);
 				ImGui::EndGroup();
 
@@ -1001,6 +1023,8 @@ bool FImGuiAssetPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 
 			ImGui::BeginGroup();
 			{
+				ImGui::Dummy(ImVec2());
+
 				ImGui::PushStyleVar(ImGuiStyleVar_ImageRounding, 3.f);
 				ImGui::PushStyleVar(ImGuiStyleVar_ImageBorderSize, 0.f);
 				Add_AssetThumbnail(SelectedAssetTexture, 50.f * GlobalScale, SelectedSoftAssetPtr, /*bListViewEntry=*/false);
@@ -1033,7 +1057,7 @@ bool FImGuiAssetPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 			AssetDragDropArea = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
 
 			// reset icon
-			if (!SelectedSoftAssetPtr.IsNull())
+			if (bShowResetIcon && !SelectedSoftAssetPtr.IsNull())
 			{
 				ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2());
 
@@ -1044,6 +1068,10 @@ bool FImGuiAssetPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 			}
 		}
 		ImGui::EndGroup();
+	}
+	if (OriginalFontSize != 15.f)
+	{
+		ImGui::PopFont();
 	}
 
 #if WITH_EDITOR

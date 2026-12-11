@@ -12,6 +12,7 @@ enum class EImGuiAssetPickerFlags
 	None			= 0,
 	DisablePreview	= 1 << 0,	// Draw compact widget without asset thumbnail
 	ShowListOnly	= 1 << 1,	// Draw only asset list box, can be used with ImGui::BeginMenu
+	ShowResetIcon	= 1 << 2,	// Draw reset to default icon (handled externally when used with details view)
 };
 ENUM_CLASS_FLAGS(EImGuiAssetPickerFlags);
 
@@ -131,6 +132,26 @@ public:
 		if (Draw(Context, Label, SelectedAsset, Flags))
 		{
 			InOutSelectedAssetPtr = SelectedAsset;
+			return true;
+		}
+		return false;
+	}
+
+	// TODO: Temp function for property widget, there we cannot use templated type version so need a generic UObject overload
+	// Need to refactor this a bit
+	FORCEINLINE bool Draw(FImGuiTickContext* Context, const char* Label, UObject*& InOutSelectedAssetPtr, EImGuiAssetPickerFlags Flags = EImGuiAssetPickerFlags::None)
+	{
+		const UClass* AssetClass = GetAssetClass();
+		if (!AssetClass)
+		{
+			DrawInvalidWidget(Context, Label, "'AssetType' unset!", Flags);
+			return false;
+		}
+
+		FSoftObjectPtr SelectedAsset{ InOutSelectedAssetPtr };
+		if (DrawInternal(Context, Label, SelectedAsset, Flags))
+		{
+			InOutSelectedAssetPtr = SelectedAsset.LoadSynchronous();
 			return true;
 		}
 		return false;

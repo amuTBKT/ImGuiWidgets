@@ -449,6 +449,9 @@ bool FImGuiClassPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 	auto& ClassContainer = ClassPickerUtils::GetClassContainer();
 	const auto& AvailableClasses = ClassContainer.GetAvailableClasses();
 
+	// NOTE: combo widget should inherit the font size set by user but rest of the widget uses a fixed size of 15px
+	const float OriginalFontSize = ImGui::GetFontSize();
+
 	FSoftObjectPtr SelectedSoftClassPtr = InOutSelectedClass;
 
 	const bool bClassContainerChanged = (PackedClassFilter != ClassPickerUtils::GetPackedClassFilter()) || (ContainerRevisionId != ClassContainer.GetRevisionId());
@@ -704,9 +707,17 @@ bool FImGuiClassPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 		{
 			ImGui::SetNextItemWidth(ClassViewerComboxBoxWidth);
 			ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.f, 0.5f));
+			if (OriginalFontSize != 15.f)
+			{
+				ImGui::PushFont(nullptr, OriginalFontSize);
+			}
 			if (FImGui::ComboButton(Context, "##PopupButton", PreviewText, FImGui::GetComboButtonStyle()))
 			{
 				ImGui::OpenPopup(ClassViewerPopupName);
+			}
+			if (OriginalFontSize != 15.f)
+			{
+				ImGui::PopFont();
 			}
 			ImGui::PopStyleVar();
 			if (SelectedClassData && ImGui::IsItemHovered(ImGuiHoveredFlags_Stationary | ImGuiHoveredFlags_NoSharedDelay | ImGuiHoveredFlags_DelayNormal))
@@ -817,6 +828,10 @@ bool FImGuiClassPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 		ImGui::EndDisabled();
 	};
 
+	if (OriginalFontSize != 15.f)
+	{
+		ImGui::PushFont(nullptr, 15.f);
+	}
 	ImRect AssetDragDropArea;
 	{
 		ImGui::BeginGroup();
@@ -872,6 +887,10 @@ bool FImGuiClassPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 			AssetDragDropArea = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
 		}
 		ImGui::EndGroup();
+	}
+	if (OriginalFontSize != 15.f)
+	{
+		ImGui::PopFont();
 	}
 
 #if WITH_EDITOR
