@@ -57,6 +57,11 @@ namespace FImGui
 		static const auto Style = FAppStyle::Get().GetWidgetStyle<FCheckBoxStyle>("CheckBox");
 		return Style;
 	}
+	FORCEINLINE const FSpinBoxStyle& GetSpinBoxStyle()
+	{
+		static const auto Style = FAppStyle::Get().GetWidgetStyle<FSpinBoxStyle>("SpinBox");
+		return Style;
+	}
 	FORCEINLINE const FComboButtonStyle& GetComboButtonStyle()
 	{
 		static const auto Style = FAppStyle::Get().GetWidgetStyle<FComboButtonStyle>("ComboButton");
