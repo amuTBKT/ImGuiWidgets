@@ -59,7 +59,37 @@ namespace FImGui
 		}
 		return false;
 	}
-	FORCEINLINE bool ResetProperty(TNonNullPtr<const FProperty> Property, void* PropertyContainer, const void* PropertyContainer_CDO, void* OwnerPropertyContainer, int32 ArrayIndex)
+	FORCEINLINE bool CanSetPropertyValue(TNonNullPtr<const FProperty> Property, const void* NewValue, const void* OwnerPropertyContainer)
+	{
+		if (!OwnerPropertyContainer)
+		{
+			return true;
+		}
+
+		const FSetProperty* OwnerSetProperty = Property->GetOwner<FSetProperty>();
+		const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>();
+		if (OwnerSetProperty || OwnerMapProperty)
+		{
+			if (OwnerSetProperty)
+			{
+				FScriptSetHelper SetHelper(OwnerSetProperty, OwnerPropertyContainer);
+				if (SetHelper.FindElementIndex(NewValue) != INDEX_NONE)
+				{
+					return false;
+				}
+			}
+			if (OwnerMapProperty && Property == OwnerMapProperty->KeyProp)
+			{
+				FScriptMapHelper MapHelper(OwnerMapProperty, OwnerPropertyContainer);
+				if (MapHelper.FindMapIndexWithKey(NewValue) != INDEX_NONE)
+				{
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+	FORCEINLINE bool CanResetProperty(TNonNullPtr<const FProperty> Property, const void* PropertyContainer, const void* PropertyContainer_CDO, const void* OwnerPropertyContainer, int32 ArrayIndex)
 	{
 		// check for hash collisions if property belongs to a container
 		if (OwnerPropertyContainer)
@@ -86,7 +116,6 @@ namespace FImGui
 					FScriptSetHelper SetHelper(OwnerSetProperty, OwnerPropertyContainer);
 					if (SetHelper.FindElementIndex(NewElementPtr) != INDEX_NONE)
 					{
-						// TODO: show duplicate key error
 						return false;
 					}
 				}
@@ -100,13 +129,15 @@ namespace FImGui
 							// already the same value, return true so that value property can be reset
 							return true;
 						}
-						// TODO: show duplicate key error
 						return false;
 					}
 				}
 			}
 		}
-
+		return true;
+	}
+	FORCEINLINE bool ResetProperty(TNonNullPtr<const FProperty> Property, void* PropertyContainer, const void* PropertyContainer_CDO, int32 ArrayIndex)
+	{
 		if (PropertyContainer_CDO)
 		{
 			if (IsStaticArrayProperty(Property) && ArrayIndex != INDEX_NONE)

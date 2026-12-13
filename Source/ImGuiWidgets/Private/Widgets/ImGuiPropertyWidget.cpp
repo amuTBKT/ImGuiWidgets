@@ -12,6 +12,10 @@
 #include "UObject/TextProperty.h"
 #include "UObject/PropertyOptional.h"
 
+#include "Framework/Application/SlateApplication.h"
+#include "Widgets/Notifications/SNotificationList.h"
+#include "Framework/Notifications/NotificationManager.h"
+
 ///////////////////////////////////////////////////////////////////////////////////////////////////////
 
 namespace FImGui
@@ -423,6 +427,22 @@ namespace FImGui
 
 namespace ImGuiPropertyWidgetUtils
 {
+	void ShowError(const FText& ErrorText)
+	{
+		if (!FSlateApplication::IsInitialized())
+		{
+			return;
+		}
+
+		FNotificationInfo InvalidOperation(ErrorText);
+		InvalidOperation.ExpireDuration = 3.0f;
+		TSharedPtr<SNotificationItem> Notification = FSlateNotificationManager::Get().AddNotification(InvalidOperation);
+		if (Notification)
+		{
+			Notification->SetCompletionState(SNotificationItem::CS_Fail);
+		}
+	}
+
 	struct FPropertyOperation
 	{
 		enum class EOperationType
@@ -536,10 +556,9 @@ namespace ImGuiPropertyWidgetUtils
 
 				SetHelper.AddElement(FImGui::GetPropertyDefaultValue(SetHelper.ElementProp));
 
-				int32 NewNum = SetHelper.Num();
-				if (NewNum == PrevNum)
+				if (SetHelper.Num() == PrevNum)
 				{
-					// TODO: show duplicate key error
+					ImGuiPropertyWidgetUtils::ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateSetElement", "Duplicate elements are not allowed in Set properties."));
 				}
 			}break;
 			case EOperationType::Clear:
@@ -564,10 +583,9 @@ namespace ImGuiPropertyWidgetUtils
 
 				MapHelper.AddPair(FImGui::GetPropertyDefaultValue(MapProperty->KeyProp), FImGui::GetPropertyDefaultValue(MapProperty->ValueProp));
 
-				int32 NewNum = MapHelper.Num();
-				if (NewNum == PrevNum)
+				if (MapHelper.Num() == PrevNum)
 				{
-					// TODO: show duplicate key error
+					ImGuiPropertyWidgetUtils::ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateMapKey", "Duplicate keys are not allowed in Map properties."));
 				}
 			}break;
 			case EOperationType::Clear:
@@ -677,6 +695,8 @@ FImGuiPropertyWidget FImGuiPropertyWidget::MakeWidget()
 
 void FImGuiPropertyWidget::SetObject(UObject* Object)
 {
+	LLM_SCOPE_BYNAME("ImGui/PropertyWidget/SetObject");
+
 	UObject* PrevObject = ObjectPtr.Get();
 	if (PrevObject == Object)
 	{
@@ -734,6 +754,9 @@ void FImGuiPropertyWidget::SetObject(UObject* Object)
 
 bool FImGuiPropertyWidget::Draw(FImGuiTickContext* Context, const char* Label)
 {
+	DECLARE_SCOPE_CYCLE_COUNTER(TEXT("PropertyWidget::Draw"), STAT_ImGuiPropertyWidget_Draw, STATGROUP_ImGui);
+	LLM_SCOPE_BYNAME("ImGui/PropertyWidget/DrawWidget");
+
 	FImGuiTickScope TickScope{ Context };
 	FImGuiNamedScope Scope{ Label };
 
@@ -1044,7 +1067,6 @@ namespace FImGui
 		{
 			if (PropertyWidget_DrawResetIcon(Context, INDEX_NONE))
 			{
-
 			}
 		}
 	}
@@ -1171,7 +1193,6 @@ namespace FImGui
 		{
 			if (PropertyWidget_DrawResetIcon(Context, 0))
 			{
-				ResetProperty(MapProperty->ValueProp, Context.PropertyContainer, Context.PropertyContainer_CDO, Context.OwnerPropertyContainer, 0);
 			}
 		}
 	}
@@ -1378,9 +1399,36 @@ namespace FImGui
 
 		auto ResetIcon = UImGuiSubsystem::Get()->RegisterOneFrameResource(IMGUI_ICON_BRUSH("PropertyWindow.DiffersFromDefault"), 16.f);
 		bool bReset = FImGui::Button(Context.TickContext, "Reset", ResetIcon, FImGui::GetHoverOnlyButtonStyle(), ImVec4(1.f, 1.f, 1.f, 1.f));
+
+		// check if we can reset the property before starting transaction
+		if (bReset && !CanResetProperty(Property, PropertyContainer, PropertyContainer_CDO, Context.OwnerPropertyContainer, ArrayIndex))
+		{
+			if (Property->GetOwner<FSetProperty>())
+				ImGuiPropertyWidgetUtils::ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateSetElement", "Duplicate elements are not allowed in Set properties."));
+			else
+				ImGuiPropertyWidgetUtils::ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateMapKey", "Duplicate keys are not allowed in Map properties."));
+			bReset = false;
+		}
+
+		// TODO: Property changed events
+
 		if (bReset)
 		{
-			bReset = ResetProperty(Property, PropertyContainer, PropertyContainer_CDO, Context.OwnerPropertyContainer, ArrayIndex);
+			bReset = ResetProperty(Property, PropertyContainer, PropertyContainer_CDO, ArrayIndex);
+
+			if (bReset)
+			{
+				// clear map value property if using the same row
+				const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>();
+				if (OwnerMapProperty)
+				{
+					const bool bResetValueProperty = (OwnerMapProperty->KeyProp == Property) && !OwnerMapProperty->KeyProp->IsA(FStructProperty::StaticClass());
+					if (bResetValueProperty)
+					{
+						ResetProperty(OwnerMapProperty->ValueProp, PropertyContainer, PropertyContainer_CDO, ArrayIndex);
+					}
+				}
+			}
 		}
 
 		return bReset;
@@ -1894,10 +1942,6 @@ namespace FImGui
 		{
 			if (PropertyWidget_DrawResetIcon(Context, ArrayIndex))
 			{
-				if (bMergeValuePropertyHeader)
-				{
-					ResetProperty(PropertyForStruct, Context.PropertyContainer, Context.PropertyContainer_CDO, Context.OwnerPropertyContainer, ArrayIndex);
-				}
 			}
 		}
 
@@ -1967,7 +2011,6 @@ namespace FImGui
 		{
 			if (PropertyWidget_DrawResetIcon(Context, ArrayIndex))
 			{
-
 			}
 		}
 	}

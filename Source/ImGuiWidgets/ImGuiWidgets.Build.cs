@@ -13,6 +13,7 @@ public class ImGuiWidgets : ModuleRules
 			new string[]
 			{
 				"Core",
+				"Slate",
 				"Engine",
 				"Projects",
 				"SlateCore",
