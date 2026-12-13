@@ -1171,7 +1171,7 @@ namespace FImGui
 		{
 			if (PropertyWidget_DrawResetIcon(Context, 0))
 			{
-				ResetProperty(MapProperty->ValueProp, Context.PropertyContainer, Context.PropertyContainer_CDO, 0);
+				ResetProperty(MapProperty->ValueProp, Context.PropertyContainer, Context.PropertyContainer_CDO, Context.OwnerPropertyContainer, 0);
 			}
 		}
 	}
@@ -1380,7 +1380,7 @@ namespace FImGui
 		bool bReset = FImGui::Button(Context.TickContext, "Reset", ResetIcon, FImGui::GetHoverOnlyButtonStyle(), ImVec4(1.f, 1.f, 1.f, 1.f));
 		if (bReset)
 		{
-			ResetProperty(Property, PropertyContainer, PropertyContainer_CDO, ArrayIndex);
+			bReset = ResetProperty(Property, PropertyContainer, PropertyContainer_CDO, Context.OwnerPropertyContainer, ArrayIndex);
 		}
 
 		return bReset;
@@ -1896,7 +1896,7 @@ namespace FImGui
 			{
 				if (bMergeValuePropertyHeader)
 				{
-					ResetProperty(PropertyForStruct, Context.PropertyContainer, Context.PropertyContainer_CDO, ArrayIndex);
+					ResetProperty(PropertyForStruct, Context.PropertyContainer, Context.PropertyContainer_CDO, Context.OwnerPropertyContainer, ArrayIndex);
 				}
 			}
 		}

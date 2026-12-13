@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Misc/ScopeExit.h"
 #include "UObject/Object.h"
 #include "UObject/UnrealType.h"
 #include "Containers/AnsiString.h"
@@ -50,20 +51,62 @@ namespace FImGui
 	{
 		if (PropertyContainer && PropertyContainer_CDO)
 		{
-			if (Property->Identical_InContainer(PropertyContainer, PropertyContainer_CDO, FMath::Max(0, ArrayIndex)))
-			{
-				return true;
-			}
+			return Property->Identical_InContainer(PropertyContainer, PropertyContainer_CDO, FMath::Max(0, ArrayIndex));
 		}
 		else if (PropertyContainer == nullptr && PropertyContainer_CDO == nullptr)
 		{
 			return true;
 		}
-
 		return false;
 	}
-	FORCEINLINE void ResetProperty(TNonNullPtr<const FProperty> Property, void* PropertyContainer, const void* PropertyContainer_CDO, int32 ArrayIndex)
+	FORCEINLINE bool ResetProperty(TNonNullPtr<const FProperty> Property, void* PropertyContainer, const void* PropertyContainer_CDO, void* OwnerPropertyContainer, int32 ArrayIndex)
 	{
+		// check for hash collisions if property belongs to a container
+		if (OwnerPropertyContainer)
+		{
+			const FSetProperty* OwnerSetProperty = Property->GetOwner<FSetProperty>();
+			const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>();
+			if (OwnerSetProperty || OwnerMapProperty)
+			{
+				void* NewElementPtr = FMemory_Alloca_Aligned(Property->GetSize(), Property->GetMinAlignment());
+				Property->InitializeValue(NewElementPtr);
+				ON_SCOPE_EXIT{ Property->DestroyValue(NewElementPtr); };
+
+				if (PropertyContainer_CDO)
+				{
+					Property->CopyCompleteValue_InContainer(NewElementPtr, PropertyContainer_CDO);
+				}
+				else
+				{
+					Property->ClearValue_InContainer(NewElementPtr, 0);
+				}
+
+				if (OwnerSetProperty)
+				{
+					FScriptSetHelper SetHelper(OwnerSetProperty, OwnerPropertyContainer);
+					if (SetHelper.FindElementIndex(NewElementPtr) != INDEX_NONE)
+					{
+						// TODO: show duplicate key error
+						return false;
+					}
+				}
+				if (OwnerMapProperty && Property == OwnerMapProperty->KeyProp)
+				{
+					FScriptMapHelper MapHelper(OwnerMapProperty, OwnerPropertyContainer);
+					if (MapHelper.FindMapIndexWithKey(NewElementPtr) != INDEX_NONE)
+					{
+						if (Property->Identical_InContainer(PropertyContainer, NewElementPtr, FMath::Max(0, ArrayIndex)))
+						{
+							// already the same value, return true so that value property can be reset
+							return true;
+						}
+						// TODO: show duplicate key error
+						return false;
+					}
+				}
+			}
+		}
+
 		if (PropertyContainer_CDO)
 		{
 			if (IsStaticArrayProperty(Property) && ArrayIndex != INDEX_NONE)
@@ -75,6 +118,7 @@ namespace FImGui
 		{
 			Property->ClearValue_InContainer(PropertyContainer, FMath::Max(0, ArrayIndex));
 		}
+		return true;
 	}
 	IMGUIWIDGETS_API float PropertyWidget_GetDesiredRowHeight(TNonNullPtr<const FProperty> Property);
 
