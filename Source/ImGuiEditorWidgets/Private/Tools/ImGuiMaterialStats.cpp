@@ -425,7 +425,7 @@ namespace ImGuiMaterialStats
 					}
 				}
 
-				if (MaterialPicker.Draw(Context, "Selected Material", SelectedMaterial))
+				if (MaterialPicker.Draw(Context, "Selected Material", SelectedMaterial, EImGuiAssetPickerFlags::ShowResetIcon))
 				{
 					ResetWindowState(&MaterialWindowState);
 				}
