@@ -485,6 +485,11 @@ bool FImGuiAssetPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 		if (LastSelectedAssetPtr.IsStale() || (LastSelectedAssetIndex == INDEX_NONE))
 		{
 			SelectedSoftAssetPtr.Reset();
+			LastSelectedAssetPtr.Reset();
+		}
+		else
+		{
+			LastSelectedAssetPtr = SelectedSoftAssetPtr;
 		}
 	}
 
@@ -637,7 +642,7 @@ bool FImGuiAssetPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 	const float AssetViewerRowHeight = ImGui::GetFontSize() * 2.f + ImGui::GetStyle().ItemSpacing.y * 1.5f * GlobalScale;
 	const char* AssetViewerPopupName = "AssetViewerPopup";
 
-	const float AssetViewerRowHeightWithSpacing = (AssetViewerRowHeight + ImGui::GetStyle().ItemSpacing.y * GlobalScale);
+	const float AssetViewerRowHeightWithSpacing = (AssetViewerRowHeight + ImGui::GetStyle().ItemSpacing.y * 2.f * GlobalScale);
 	const float AssetViewerDesiredHeight = FMath::Min((int32)MaxRowsVisible, FilteredAssetIndices.Num()) * AssetViewerRowHeightWithSpacing + AssetViewerRowHeightWithSpacing * 0.25f;
 
 	auto Add_AssetListBox = [&](FSoftObjectPtr& InOutSoftAssetPtr, bool bIsComboBoxVisible)
@@ -1171,7 +1176,7 @@ void FImGuiAssetPicker::FilterAvailableAssets()
 			continue;
 		}
 
-		bool bOptionalFiltersPassed = true;
+		bool bOptionalFiltersPassed = OptionalFilters.IsEmpty();
 		if (!OptionalFilters.IsEmpty())
 		{
 			for (int32 FilterIndex = 0; FilterIndex < OptionalFilters.Num(); ++FilterIndex)
@@ -1181,15 +1186,30 @@ void FImGuiAssetPicker::FilterAvailableAssets()
 				{
 					const FImGuiAssetTagFilter& AssetTagFilter = Filter.Get<FImGuiAssetTagFilter>();
 					FAssetDataTagMapSharedView::FFindTagResult TagResult = AvailableAssets[AssetIndex].TagsAndValues.FindTag(AssetTagFilter.TagName);
-					bOptionalFiltersPassed &= (TagResult.IsSet() && TagResult.Equals(AssetTagFilter.ExpectedValue));
+					if (TagResult.IsSet() && TagResult.Equals(AssetTagFilter.ExpectedValue))
+					{
+						bOptionalFiltersPassed = true;
+					}
+					else
+					{
+						bOptionalFiltersPassed = false;
+						break;
+					}
 				}
 				else if (Filter.IsType<FImGuiAllowedClassFilter>())
 				{
-					bOptionalFiltersPassed &= AvailableAssets[AssetIndex].GetClass()->IsChildOf(ResolvedFilterClasses[FilterIndex]);
+					if (AvailableAssets[AssetIndex].GetClass()->IsChildOf(ResolvedFilterClasses[FilterIndex]))
+					{
+						bOptionalFiltersPassed = true;
+					}
 				}
 				else if (Filter.IsType<FImGuiDisallowedClassFilter>())
 				{
-					bOptionalFiltersPassed &= !AvailableAssets[AssetIndex].GetClass()->IsChildOf(ResolvedFilterClasses[FilterIndex]);
+					if (AvailableAssets[AssetIndex].GetClass()->IsChildOf(ResolvedFilterClasses[FilterIndex]))
+					{
+						bOptionalFiltersPassed = false;
+						break;
+					}
 				}
 				else
 				{

@@ -10,6 +10,7 @@
 
 #include "PropertyPathHelpers.h"
 #include "UObject/TextProperty.h"
+#include "UObject/UObjectIterator.h"
 #include "UObject/PropertyOptional.h"
 
 #include "Framework/Application/SlateApplication.h"
@@ -21,6 +22,57 @@
 namespace FImGui
 {
 #if WITH_METADATA
+	const UClass* FindClass(const FString& InClassName)
+	{
+		const UClass* Class = UClass::TryFindTypeSlow<const UClass>(InClassName, EFindFirstObjectOptions::EnsureIfAmbiguous);
+		if (!Class)
+		{
+			Class = LoadObject<const UClass>(nullptr, *InClassName);
+		}
+		return Class;
+	};
+
+	TArray<const UClass*> GetClassesFromMetadataString(const FString& MetadataString)
+	{
+		TArray<const UClass*> Classes;
+
+		if (MetadataString.IsEmpty())
+		{
+			return TArray<const UClass*>();
+		}
+
+		TArray<FString> ClassNames;
+		MetadataString.ParseIntoArrayWS(ClassNames, TEXT(","), true);
+
+		Classes.Reserve(ClassNames.Num());
+		for (const FString& ClassName : ClassNames)
+		{
+			const UClass* Class = FindClass(ClassName);
+			if (!Class)
+			{
+				continue;
+			}
+
+			// If the class is an interface, expand it to be all classes in memory that implement the class.
+			if (Class->HasAnyClassFlags(CLASS_Interface))
+			{
+				for (TObjectIterator<UClass> ClassIt; ClassIt; ++ClassIt)
+				{
+					const UClass* ClassWithInterface = (*ClassIt);
+					if (ClassWithInterface->ImplementsInterface(Class))
+					{
+						Classes.Add(ClassWithInterface);
+					}
+				}
+			}
+			else
+			{
+				Classes.Add(Class);
+			}
+		}
+		return Classes;
+	}
+
 	static FName GetPropertyOptionsMetaDataKey(const FProperty* Property)
 	{
 		// Only string and name properties can have options
@@ -1094,6 +1146,22 @@ namespace FImGui
 		}
 	}
 
+	// TODO: better clipping support
+	FORCEINLINE static bool AddInvisibleRow(float RowHeight)
+	{
+		ImRect RowRect;
+		RowRect.Min.x = ImGui::GetCursorScreenPos().x;
+		RowRect.Min.y = ImGui::GetCurrentTable()->RowPosY2 + 1.f;
+		RowRect.Max.x = ImGui::GetCurrentWindow()->ParentWorkRect.Max.x;
+		RowRect.Max.y = RowRect.Min.y + RowHeight;
+		if (!ImGui::IsRectVisible(RowRect.Min, RowRect.Max))
+		{
+			ImGui::TableNextRow(ImGuiTableRowFlags_None, RowHeight);
+			return true;
+		}
+		return false;
+	}
+
 	static void DrawPropertyRow_Map(FImGuiPropertyDrawContext Context, int32 ArrayIndex)
 	{
 		const FMapProperty* MapProperty = Context.Property->GetOwnerChecked<FMapProperty>();
@@ -1149,6 +1217,12 @@ namespace FImGui
 		}
 
 		Context.RowHeight = FMath::Max(FImGui::PropertyWidget_GetDesiredRowHeight(MapProperty->KeyProp), FImGui::PropertyWidget_GetDesiredRowHeight(MapProperty->ValueProp));
+
+		// TODO: better clipping support
+		if (AddInvisibleRow(Context.RowHeight))
+		{
+			return;
+		}
 
 		ImGui::TableNextRow();
 
@@ -1403,11 +1477,15 @@ namespace FImGui
 		// check if we can reset the property before starting transaction
 		if (bReset && !CanResetProperty(Property, PropertyContainer, PropertyContainer_CDO, Context.OwnerPropertyContainer, ArrayIndex))
 		{
-			if (Property->GetOwner<FSetProperty>())
-				ImGuiPropertyWidgetUtils::ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateSetElement", "Duplicate elements are not allowed in Set properties."));
-			else
-				ImGuiPropertyWidgetUtils::ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateMapKey", "Duplicate keys are not allowed in Map properties."));
 			bReset = false;
+			if (Property->GetOwner<FSetProperty>())
+			{
+				ImGuiPropertyWidgetUtils::ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateSetElement", "Duplicate elements are not allowed in Set properties."));
+			}
+			else
+			{
+				ImGuiPropertyWidgetUtils::ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateMapKey", "Duplicate keys are not allowed in Map properties."));
+			}
 		}
 
 		// TODO: Property changed events
@@ -1415,12 +1493,10 @@ namespace FImGui
 		if (bReset)
 		{
 			bReset = ResetProperty(Property, PropertyContainer, PropertyContainer_CDO, ArrayIndex);
-
 			if (bReset)
 			{
 				// clear map value property if using the same row
-				const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>();
-				if (OwnerMapProperty)
+				if (const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>())
 				{
 					const bool bResetValueProperty = (OwnerMapProperty->KeyProp == Property) && !OwnerMapProperty->KeyProp->IsA(FStructProperty::StaticClass());
 					if (bResetValueProperty)
@@ -1768,7 +1844,8 @@ namespace FImGui
 
 			DrawPropertyRow_Optional(Context, ArrayIndex);
 		}
-		else if (const FStructProperty* StructProperty = CastField<FStructProperty>(Property); StructProperty && !bIsMapKeyProp)
+		else if (const FStructProperty* StructProperty = CastField<FStructProperty>(Property);
+			StructProperty && !IsSoftObjectPathProperty(Property) && !IsSoftClassPathProperty(Property) && !bIsMapKeyProp)
 		{
 			FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
 
@@ -1785,6 +1862,7 @@ namespace FImGui
 			else
 			{
 				FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
+				Context.RowHeight = PropertyWidget_GetDesiredRowHeight(Property);
 				PropertyWidget_DrawPropertyWidgetRow(Context, ArrayIndex);
 			}
 		}
@@ -1950,6 +2028,12 @@ namespace FImGui
 
 	void PropertyWidget_DrawPropertyWidgetRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex)
 	{
+		// TODO: better clipping support
+		if (AddInvisibleRow(Context.RowHeight))
+		{
+			return;
+		}
+
 		PropertyWidget_BeginPropertyWidgetRow(Context, ArrayIndex);
 
 		const FProperty* Property = Context.Property;
@@ -2089,10 +2173,191 @@ namespace FImGui
 		return bModified ? StringBuffer : nullptr;
 	}
 
-	// TODO: this is all very hacky atm
-	// Need to handle defer edits, handling set/map collisions, more property types...
+	// TODO: these should be pooled or stored inside property widget
 	TMap<uint32, FImGuiClassPicker> ClassPickers;
 	TMap<uint32, FImGuiAssetPicker> AssetPickers;
+	static bool DrawAssetPicker(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, bool& bModified)
+	{
+		DECLARE_SCOPE_CYCLE_COUNTER(TEXT("PropertyWidget::DrawAssetPicker"), STAT_ImGuiPropertyWidget_DrawAssetPicker, STATGROUP_ImGui);
+
+		if (!FImGui::IsAssetProperty(Context.Property))
+		{
+			return false;
+		}
+
+		FSoftObjectPtr CurrentAsset{};
+		const UClass* AssetClass = nullptr;
+
+		const FObjectProperty* ObjectProperty = CastField<FObjectProperty>(Context.Property);
+		const FSoftObjectProperty* SoftObjectProperty = CastField<FSoftObjectProperty>(Context.Property);
+		const FWeakObjectProperty* WeakObjectProperty = CastField<FWeakObjectProperty>(Context.Property);
+		if (ObjectProperty)
+		{
+			AssetClass = ObjectProperty->PropertyClass.Get();
+			CurrentAsset = *ObjectProperty->GetPropertyValuePtr_InContainer(Context.PropertyContainer, ArrayIndex);
+		}
+		else if (SoftObjectProperty)
+		{
+			AssetClass = SoftObjectProperty->PropertyClass.Get();
+			CurrentAsset = *SoftObjectProperty->GetPropertyValuePtr_InContainer(Context.PropertyContainer, ArrayIndex);
+		}
+		else if (WeakObjectProperty)
+		{
+			AssetClass = WeakObjectProperty->PropertyClass.Get();
+			CurrentAsset = *WeakObjectProperty->GetPropertyValuePtr_InContainer(Context.PropertyContainer, ArrayIndex);
+		}
+		else if (FImGui::IsSoftObjectPathProperty(Context.Property))
+		{
+			AssetClass = UObject::StaticClass();
+
+			FSoftObjectPath SoftObjectPath;
+			Context.Property->GetSingleValue_InContainer(Context.PropertyContainer, &SoftObjectPath, ArrayIndex);
+			CurrentAsset = SoftObjectPath;
+		}
+
+		if (!AssetClass)
+		{
+			return false;
+		}
+
+		uint32 Key = HashCombine(ArrayIndex, HashCombine(GetTypeHash(Context.Property), GetTypeHash(Context.PropertyContainer)));
+		auto* AssetPicker = AssetPickers.Find(Key);
+		if (!AssetPicker)
+		{
+			AssetPicker = &AssetPickers.Add(Key, FImGuiAssetPicker::MakeWidget(AssetClass));
+
+#if WITH_METADATA
+			TArray<const UClass*> AllowedClasses = GetClassesFromMetadataString(Context.Property->GetMetaData(IMGUI_FNAME("AllowedClasses")));
+			for (const UClass* Class : AllowedClasses)
+			{
+				AssetPicker->EnableFilter(FImGuiAllowedClassFilter(Class));
+			}
+
+			TArray<const UClass*> DisallowedClasses = GetClassesFromMetadataString(Context.Property->GetMetaData(IMGUI_FNAME("DisallowedClasses")));
+			for (const UClass* Class : DisallowedClasses)
+			{
+				AssetPicker->EnableFilter(FImGuiDisallowedClassFilter(Class));
+			}
+#endif
+		}
+
+		bModified = AssetPicker->Draw(Context.TickContext, "##Asset", CurrentAsset, EImGuiAssetPickerFlags::None);
+		if (bModified)
+		{
+			if (ObjectProperty)
+			{
+				ObjectProperty->SetPropertyValue_InContainer(Context.PropertyContainer, CurrentAsset.LoadSynchronous(), ArrayIndex);
+			}
+			else if (SoftObjectProperty)
+			{
+				SoftObjectProperty->SetPropertyValue_InContainer(Context.PropertyContainer, CurrentAsset, ArrayIndex);
+			}
+			else if (WeakObjectProperty)
+			{
+				WeakObjectProperty->SetPropertyValue_InContainer(Context.PropertyContainer, CurrentAsset.LoadSynchronous(), ArrayIndex);
+			}
+			else if (FImGui::IsSoftObjectPathProperty(Context.Property))
+			{
+				FSoftObjectPath SoftObjectPath = CurrentAsset.ToSoftObjectPath();
+				Context.Property->SetSingleValue_InContainer(Context.PropertyContainer, &SoftObjectPath, ArrayIndex);
+			}
+			else
+				checkNoEntry();
+		}
+
+		return true;
+	}
+
+	static bool DrawClassPicker(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, bool& bModified)
+	{
+		DECLARE_SCOPE_CYCLE_COUNTER(TEXT("PropertyWidget::DrawClassPicker"), STAT_ImGuiPropertyWidget_DrawClassPicker, STATGROUP_ImGui);
+
+		FSoftObjectPtr CurrentAsset{};
+		const UClass* AssetClass = nullptr;
+
+		const FClassProperty* ClassProperty = CastField<FClassProperty>(Context.Property);
+		const FSoftClassProperty* SoftClassProperty = CastField<FSoftClassProperty>(Context.Property);
+		if (ClassProperty)
+		{
+			CurrentAsset = Cast<UClass>(*ClassProperty->GetPropertyValuePtr_InContainer(Context.PropertyContainer, ArrayIndex));
+			AssetClass = ClassProperty->MetaClass.Get();
+		}
+		else if (SoftClassProperty)
+		{
+			CurrentAsset = *SoftClassProperty->GetPropertyValuePtr_InContainer(Context.PropertyContainer, ArrayIndex);
+			AssetClass = SoftClassProperty->MetaClass.Get();
+		}
+		else if (FImGui::IsSoftClassPathProperty(Context.Property))
+		{
+			AssetClass = UObject::StaticClass();
+
+			FSoftClassPath SoftClassPath;
+			Context.Property->GetSingleValue_InContainer(Context.PropertyContainer, &SoftClassPath, ArrayIndex);
+			CurrentAsset = SoftClassPath;
+		}
+
+		if (!AssetClass)
+		{
+			return false;
+		}
+
+		uint32 Key = HashCombine(ArrayIndex, HashCombine(GetTypeHash(Context.Property), GetTypeHash(Context.PropertyContainer)));
+		auto* ClassPicker = ClassPickers.Find(Key);
+		if (!ClassPicker)
+		{
+			ClassPicker = &ClassPickers.Add(Key, FImGuiClassPicker::MakeWidget(AssetClass));
+
+#if WITH_METADATA
+			TArray<const UClass*> AllowedClasses = GetClassesFromMetadataString(Context.Property->GetMetaData(IMGUI_FNAME("AllowedClasses")));
+			for (const UClass* Class : AllowedClasses)
+			{
+				ClassPicker->EnableFilter(FImGuiAllowedClassFilter(Class));
+			}
+
+			TArray<const UClass*> DisallowedClasses = GetClassesFromMetadataString(Context.Property->GetMetaData(IMGUI_FNAME("DisallowedClasses")));
+			for (const UClass* Class : DisallowedClasses)
+			{
+				ClassPicker->EnableFilter(FImGuiDisallowedClassFilter(Class));
+			}
+
+			const FString& AllowAbstractClasses = Context.Property->GetMetaData(IMGUI_FNAME("AllowAbstract"));
+			if (AllowAbstractClasses.TrimStartAndEnd().Compare("false", ESearchCase::IgnoreCase))
+			{
+				ClassPicker->EnableFilter(FImGuiDisallowAbstractClassFilter());
+			}
+
+			const FString& MustImplementInterfaceClassString = Context.Property->GetMetaData(IMGUI_FNAME("MustImplement"));
+			const UClass* MustImplementInterfaceClass = FindClass(MustImplementInterfaceClassString);
+			if (MustImplementInterfaceClass)
+			{
+				ClassPicker->EnableFilter(FImGuiRequiredInterfaceFilter(MustImplementInterfaceClass));
+			}
+#endif
+		}
+
+		bModified = ClassPicker->Draw(Context.TickContext, "##Class", CurrentAsset);
+		if (bModified)
+		{
+			if (ClassProperty)
+			{
+				ClassProperty->SetObjectPropertyValue_InContainer(Context.PropertyContainer, CurrentAsset.LoadSynchronous(), ArrayIndex);
+			}
+			else if (SoftClassProperty)
+			{
+				SoftClassProperty->SetPropertyValue_InContainer(Context.PropertyContainer, CurrentAsset, ArrayIndex);
+			}
+			else if (FImGui::IsSoftClassPathProperty(Context.Property))
+			{
+				FSoftObjectPath SoftObjectPath = CurrentAsset.ToSoftObjectPath();
+				Context.Property->SetSingleValue_InContainer(Context.PropertyContainer, &SoftObjectPath, ArrayIndex);
+			}
+		}
+
+		return true;
+	}
+
+	// TODO: this is all very hacky atm
+	// Need to handle defer edits, handling set/map collisions, more property types...
 	bool PropertyWidget_DrawPropertyWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex)
 	{
 		FImGuiTickScope TickScope{ Context.TickContext };
@@ -2158,39 +2423,11 @@ namespace FImGui
 				BoolProperty->SetPropertyValue_InContainer(Container, Value, ArrayIndex);
 			}
 		}
-		else if (const FClassProperty* ClassProperty = CastField<FClassProperty>(Property))
+		else if (DrawClassPicker(Context, ArrayIndex, bModified))
 		{
-			uint32 Key = HashCombine(ArrayIndex, HashCombine(GetTypeHash(Property), GetTypeHash(Container)));
-			auto* ClassPicker = ClassPickers.Find(Key);
-			if (!ClassPicker)
-			{
-				ClassPicker = &ClassPickers.Add(Key, FImGuiClassPicker::MakeWidget(ClassProperty->MetaClass.Get()));
-			}
-
-			UClass* PropertyValue = Cast<UClass>(ClassProperty->GetObjectPropertyValue_InContainer(Container, ArrayIndex));
-
-			bModified = ClassPicker->Draw(TickContext, "##Class", PropertyValue);
-			if (bModified)
-			{
-				ClassProperty->SetObjectPropertyValue_InContainer(Container, PropertyValue, ArrayIndex);
-			}
 		}
-		else if (const FObjectPropertyBase* ObjectProperty = CastField<FObjectPropertyBase>(Property))
+		else if (DrawAssetPicker(Context, ArrayIndex, bModified))
 		{
-			uint32 Key = HashCombine(ArrayIndex, HashCombine(GetTypeHash(Property), GetTypeHash(Container)));
-			auto* AssetPicker = AssetPickers.Find(Key);
-			if (!AssetPicker)
-			{
-				AssetPicker = &AssetPickers.Add(Key, FImGuiAssetPicker::MakeWidget(ObjectProperty->PropertyClass.Get()));
-			}
-
-			UObject* PropertyValue = ObjectProperty->GetObjectPropertyValue_InContainer(Container, ArrayIndex);
-
-			bModified = AssetPicker->Draw(TickContext, "##Asset", PropertyValue, EImGuiAssetPickerFlags::None);
-			if (bModified)
-			{
-				ObjectProperty->SetObjectPropertyValue_InContainer(Container, PropertyValue, ArrayIndex);
-			}
 		}
 		else
 		{

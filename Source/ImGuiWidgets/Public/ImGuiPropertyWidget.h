@@ -37,15 +37,33 @@ namespace FImGui
 	{
 		return Property->IsA(FStructProperty::StaticClass());
 	}
+	FORCEINLINE bool IsSoftObjectPathProperty(const FProperty* Property)
+	{
+		const FStructProperty* StructProp = CastField<const FStructProperty>(Property);
+		return StructProp && StructProp->Struct == TBaseStructure<FSoftObjectPath>::Get();
+	}
+	FORCEINLINE bool IsSoftClassPathProperty(const FProperty* Property)
+	{
+		const FStructProperty* StructProp = CastField<const FStructProperty>(Property);
+		return StructProp && StructProp->Struct == TBaseStructure<FSoftClassPath>::Get();
+	}
 	FORCEINLINE bool IsAssetProperty(TNonNullPtr<const FProperty> Property)
 	{
-		// TODO: handle inline edit meta
-		if (Property->IsA(FClassProperty::StaticClass()))
+		static const FName EditInlineMeta("EditInline");
+		if (Property->HasMetaData(EditInlineMeta))
 		{
 			return false;
 		}
 
-		return Property->IsA(FObjectPropertyBase::StaticClass());
+		if (Property->IsA(FClassProperty::StaticClass()) || Property->IsA(FSoftClassProperty::StaticClass()))
+		{
+			return false;
+		}
+
+		return	Property->IsA(FObjectProperty::StaticClass())	  ||
+				Property->IsA(FSoftObjectProperty::StaticClass()) ||
+				Property->IsA(FWeakObjectProperty::StaticClass()) ||
+				IsSoftObjectPathProperty(Property);
 	}
 	FORCEINLINE bool IsPropertyIdentical(TNonNullPtr<const FProperty> Property, void* PropertyContainer, const void* PropertyContainer_CDO, int32 ArrayIndex)
 	{

@@ -111,6 +111,17 @@ public:
 		return false;
 	}
 
+	FORCEINLINE bool Draw(FImGuiTickContext* Context, const char* Label, FSoftObjectPtr& InOutSelectedClassPtr, EImGuiClassPickerFlags Flags = EImGuiClassPickerFlags::None)
+	{
+		const UClass* BaseClass = GetBaseClass();
+		if (!BaseClass)
+		{
+			DrawInvalidWidget(Context, Label, "'BaseClassType' unset!");
+			return false;
+		}
+		return DrawInternal(Context, Label, InOutSelectedClassPtr, Flags);
+	}
+
 private:
 	IMGUIWIDGETS_API void DrawInvalidWidget(FImGuiTickContext* Context, const char* Label, const char* ErrorMessage);
 	IMGUIWIDGETS_API bool DrawInternal(FImGuiTickContext* Context, const char* Label, FSoftObjectPtr& InOutSelectedClass, EImGuiClassPickerFlags Flags);

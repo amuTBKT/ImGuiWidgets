@@ -137,9 +137,7 @@ public:
 		return false;
 	}
 
-	// TODO: Temp function for property widget, there we cannot use templated type version so need a generic UObject overload
-	// Need to refactor this a bit
-	FORCEINLINE bool Draw(FImGuiTickContext* Context, const char* Label, UObject*& InOutSelectedAssetPtr, EImGuiAssetPickerFlags Flags = EImGuiAssetPickerFlags::None)
+	FORCEINLINE bool Draw(FImGuiTickContext* Context, const char* Label, FSoftObjectPtr& InOutSelectedAssetPtr, EImGuiAssetPickerFlags Flags = EImGuiAssetPickerFlags::None)
 	{
 		const UClass* AssetClass = GetAssetClass();
 		if (!AssetClass)
@@ -151,7 +149,7 @@ public:
 		FSoftObjectPtr SelectedAsset{ InOutSelectedAssetPtr };
 		if (DrawInternal(Context, Label, SelectedAsset, Flags))
 		{
-			InOutSelectedAssetPtr = SelectedAsset.LoadSynchronous();
+			InOutSelectedAssetPtr = SelectedAsset;
 			return true;
 		}
 		return false;

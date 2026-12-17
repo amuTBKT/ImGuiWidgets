@@ -462,6 +462,11 @@ bool FImGuiClassPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 		if (LastSelectedClassPtr.IsStale() || (LastSelectedClassIndex == INDEX_NONE))
 		{
 			SelectedSoftClassPtr.Reset();
+			LastSelectedClassPtr.Reset();
+		}
+		else
+		{
+			LastSelectedClassPtr = SelectedSoftClassPtr;
 		}
 	}
 
@@ -472,25 +477,44 @@ bool FImGuiClassPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 		// check if selected class has become invalid now? (not relevant for this class picker)
 		if ((LastSelectedClassIndex != INDEX_NONE) && AvailableClasses[LastSelectedClassIndex].bIsAsset && !OptionalFilters.IsEmpty())
 		{
-			bool bOptionalFiltersPassed = true;
+			bool bOptionalFiltersPassed = OptionalFilters.IsEmpty();
 			for (int32 FilterIndex = 0; FilterIndex < OptionalFilters.Num(); ++FilterIndex)
 			{
 				const FFilter& Filter = OptionalFilters[FilterIndex];
 				if (Filter.IsType<FImGuiAllowedClassFilter>())
 				{
-					bOptionalFiltersPassed &= ClassPickerUtils::IsClassChildOf(AvailableClasses[LastSelectedClassIndex].ClassPath, Filter.Get<FImGuiAllowedClassFilter>().ClassPath);
+					if (ClassPickerUtils::IsClassChildOf(AvailableClasses[LastSelectedClassIndex].ClassPath, Filter.Get<FImGuiAllowedClassFilter>().ClassPath))
+					{
+						bOptionalFiltersPassed = true;
+					}
 				}
 				else if (Filter.IsType<FImGuiDisallowedClassFilter>())
 				{
-					bOptionalFiltersPassed &= !ClassPickerUtils::IsClassChildOf(AvailableClasses[LastSelectedClassIndex].ClassPath, Filter.Get<FImGuiDisallowedClassFilter>().ClassPath);
+					if (ClassPickerUtils::IsClassChildOf(AvailableClasses[LastSelectedClassIndex].ClassPath, Filter.Get<FImGuiDisallowedClassFilter>().ClassPath))
+					{
+						bOptionalFiltersPassed = false;
+						break;
+					}
 				}
 				else if (Filter.IsType<FImGuiRequiredInterfaceFilter>())
 				{
-					bOptionalFiltersPassed &= AvailableClasses[LastSelectedClassIndex].ImplementedInterfaces.Contains(Filter.Get<FImGuiRequiredInterfaceFilter>().ClassPath);
+					if (AvailableClasses[LastSelectedClassIndex].ImplementedInterfaces.Contains(Filter.Get<FImGuiRequiredInterfaceFilter>().ClassPath))
+					{
+						bOptionalFiltersPassed = true;
+					}
+					else
+					{
+						bOptionalFiltersPassed = false;
+						break;
+					}
 				}
 				else if (Filter.IsType<FImGuiDisallowAbstractClassFilter>())
 				{
-					bOptionalFiltersPassed &= !AvailableClasses[LastSelectedClassIndex].bIsAbstractClass;
+					if (AvailableClasses[LastSelectedClassIndex].bIsAbstractClass)
+					{
+						bOptionalFiltersPassed = false;
+						break;
+					}
 				}
 			}
 			if (!bOptionalFiltersPassed)
@@ -510,7 +534,7 @@ bool FImGuiClassPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 	const char* ClassViewerPopupName = "ClassViewerPopup";
 	const float ClassViewerRowHeight = ImGui::GetFontSize();
 
-	const float ClassViewerRowHeightWithSpacing = (ClassViewerRowHeight + ImGui::GetStyle().ItemSpacing.y * GlobalScale);
+	const float ClassViewerRowHeightWithSpacing = (ClassViewerRowHeight + ImGui::GetStyle().ItemSpacing.y * 2.f * GlobalScale);
 	const float ClassViewerDesiredHeight = FMath::Min((int32)MaxRowsVisible, FilteredClassIndices.Num()) * ClassViewerRowHeightWithSpacing + ClassViewerRowHeightWithSpacing * 0.25f;
 
 	auto Add_ClassListBox = [&](FSoftObjectPtr& InOutSoftClassPtr, bool bIsComboBoxVisible)
