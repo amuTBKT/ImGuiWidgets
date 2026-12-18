@@ -49,11 +49,13 @@ namespace FImGui
 	}
 	FORCEINLINE bool IsAssetProperty(TNonNullPtr<const FProperty> Property)
 	{
+#if WITH_METADATA
 		static const FName EditInlineMeta("EditInline");
 		if (Property->HasMetaData(EditInlineMeta))
 		{
 			return false;
 		}
+#endif
 
 		if (Property->IsA(FClassProperty::StaticClass()) || Property->IsA(FSoftClassProperty::StaticClass()))
 		{
