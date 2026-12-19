@@ -604,13 +604,14 @@ namespace ImGuiPropertyWidgetUtils
 			{
 			case EOperationType::Insert:
 			{
-				int32 PrevNum = SetHelper.Num();
-
-				SetHelper.AddElement(FImGui::GetPropertyDefaultValue(SetHelper.ElementProp));
-
-				if (SetHelper.Num() == PrevNum)
+				const void* DefaultElementValue = FImGui::GetPropertyDefaultValue(SetHelper.ElementProp);
+				if (SetHelper.FindElementIndex(DefaultElementValue) != INDEX_NONE)
 				{
 					ImGuiPropertyWidgetUtils::ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateSetElement", "Duplicate elements are not allowed in Set properties."));
+				}
+				else
+				{
+					SetHelper.AddElement(FImGui::GetPropertyDefaultValue(SetHelper.ElementProp));
 				}
 			}break;
 			case EOperationType::Clear:
@@ -631,13 +632,14 @@ namespace ImGuiPropertyWidgetUtils
 			{
 			case EOperationType::Insert:
 			{
-				int32 PrevNum = MapHelper.Num();
-
-				MapHelper.AddPair(FImGui::GetPropertyDefaultValue(MapProperty->KeyProp), FImGui::GetPropertyDefaultValue(MapProperty->ValueProp));
-
-				if (MapHelper.Num() == PrevNum)
+				const void* DefaultKeyValue = FImGui::GetPropertyDefaultValue(MapHelper.KeyProp);
+				if (MapHelper.FindMapIndexWithKey(DefaultKeyValue) != INDEX_NONE)
 				{
 					ImGuiPropertyWidgetUtils::ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateMapKey", "Duplicate keys are not allowed in Map properties."));
+				}
+				else
+				{
+					MapHelper.AddPair(DefaultKeyValue, FImGui::GetPropertyDefaultValue(MapProperty->ValueProp));
 				}
 			}break;
 			case EOperationType::Clear:
@@ -694,7 +696,17 @@ namespace ImGuiPropertyWidgetUtils
 		int32 IndexB = INDEX_NONE;
 	};
 
+	struct FPendingPropertyResetOperation
+	{
+		UObject* OuterObject = nullptr;
+		const FProperty* Property = nullptr;
+		void* PropertyContainer = nullptr;
+		const void* PropertyContainer_CDO = nullptr;
+		int32 ArrayIndex = INDEX_NONE;
+	};
+
 	static TArray<FPropertyOperation> PendingOperations;
+	static TArray<FPendingPropertyResetOperation> PendingPropertyResetOperations;
 
 	void QueueMoveOperation(const FArrayProperty* Property, void* Container, int32 OldIndex, int32 NewIndex)
 	{
@@ -729,6 +741,12 @@ namespace ImGuiPropertyWidgetUtils
 		PendingOperations.Add(FPropertyOperation::MakeClearOperation(Property, Container));
 	}
 
+	void QueuePropertyResetOperation(UObject* OuterObject, const FProperty* Property, void* Container, const void* Container_CDO, int32 ArrayIndex)
+	{
+		check(OuterObject && Property && Container);
+		PendingPropertyResetOperations.Emplace(OuterObject, Property, Container, Container_CDO, ArrayIndex);
+	}
+
 	void FlushPendingOperations()
 	{
 		for (const auto& Operation : PendingOperations)
@@ -736,6 +754,22 @@ namespace ImGuiPropertyWidgetUtils
 			Operation.Apply();
 		}
 		PendingOperations.Reset();
+
+		for (const auto& Operation : PendingPropertyResetOperations)
+		{
+			FImGui::ResetProperty(Operation.Property, Operation.PropertyContainer, Operation.PropertyContainer_CDO, Operation.ArrayIndex);
+
+			// clear map value property if using the same row
+			if (const FMapProperty* OwnerMapProperty = Operation.Property->GetOwner<FMapProperty>())
+			{
+				const bool bResetValueProperty = (OwnerMapProperty->KeyProp == Operation.Property) && !OwnerMapProperty->KeyProp->IsA(FStructProperty::StaticClass());
+				if (bResetValueProperty)
+				{
+					FImGui::ResetProperty(OwnerMapProperty->ValueProp, Operation.PropertyContainer, Operation.PropertyContainer_CDO, Operation.ArrayIndex);
+				}
+			}
+		}
+		PendingPropertyResetOperations.Reset();
 	}
 }
 
@@ -1123,11 +1157,23 @@ namespace FImGui
 		}
 	}
 
-	FORCEINLINE static void DrawStructProperty(FImGuiPropertyDrawContext Context, const FStructProperty* StructProperty, int32 ArrayIndex)
+	FORCEINLINE static void DrawStructPropertyInner(FImGuiPropertyDrawContext Context, int32 ArrayIndex)
 	{
-		// skip customization if we are drawing a Map row with key property widget inlined
-		const bool bSkipCustomization = Context.Property != StructProperty;
-		FImGuiPropertyTypeCustomization* PropertyCustomization = bSkipCustomization ? nullptr : PropertyTypeCustomizations.Find(StructProperty->Struct->GetFName());
+		const FStructProperty* StructProperty = CastFieldChecked<FStructProperty>(Context.Property);
+		void* StructContainer = StructProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer, IsStaticArrayProperty(StructProperty) ? ArrayIndex : 0);
+		const void* StructContainer_CDO = !Context.PropertyContainer_CDO ? nullptr : StructProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO, IsStaticArrayProperty(StructProperty) ? ArrayIndex : 0);
+		for (TFieldIterator<FProperty> It(StructProperty->Struct); It; ++It)
+		{
+			FImGuiPropertyDrawContext MemberPropContext = Context;
+			MemberPropContext.SetInnerProperty(*It, StructContainer, StructContainer_CDO, Context.PropertyContainer);
+			PropertyWidget_DrawRow(MemberPropContext, INDEX_NONE);
+		}
+	}
+
+	FORCEINLINE static void DrawStructProperty(FImGuiPropertyDrawContext Context, int32 ArrayIndex)
+	{
+		const FStructProperty* StructProperty = CastFieldChecked<FStructProperty>(Context.Property);
+		FImGuiPropertyTypeCustomization* PropertyCustomization = PropertyTypeCustomizations.Find(StructProperty->Struct->GetFName());
 
 		if (PropertyCustomization && PropertyCustomization->CustomRowFunc)
 		{
@@ -1135,14 +1181,54 @@ namespace FImGui
 		}
 		else if (PropertyWidget_DrawPropertyHeaderRow(Context, ArrayIndex))
 		{
-			void* StructContainer = StructProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer, IsStaticArrayProperty(StructProperty) ? ArrayIndex : 0);
-			const void* StructContainer_CDO = !Context.PropertyContainer_CDO ? nullptr : StructProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO);
-			for (TFieldIterator<FProperty> It(StructProperty->Struct); It; ++It)
-			{
-				FImGuiPropertyDrawContext MemberPropContext = Context;
-				MemberPropContext.SetInnerProperty(*It, StructContainer, StructContainer_CDO, Context.PropertyContainer);
-				PropertyWidget_DrawRow(MemberPropContext, INDEX_NONE);
-			}
+			DrawStructPropertyInner(Context, ArrayIndex);
+		}
+	}
+
+	FORCEINLINE static void DrawObjectPropertyInner(FImGuiPropertyDrawContext Context, int32 ArrayIndex)
+	{
+		const FObjectPropertyBase* ObjectProperty = CastFieldChecked<FObjectPropertyBase>(Context.Property);
+		UObject* Object = ObjectProperty->GetObjectPropertyValue_InContainer(Context.PropertyContainer, IsStaticArrayProperty(ObjectProperty) ? ArrayIndex : 0);
+		if (!ensure(Object))
+		{
+			return;
+		}
+
+		const UClass* Class = Object->GetClass();
+
+		const void* Object_CDO = !Context.PropertyContainer_CDO ? nullptr : ObjectProperty->GetObjectPropertyValue_InContainer(Context.PropertyContainer_CDO, IsStaticArrayProperty(ObjectProperty) ? ArrayIndex : 0);
+		if (!Object_CDO)
+		{
+			Object_CDO = Class->GetDefaultObject();
+		}
+		for (TFieldIterator<FProperty> It(Class); It; ++It)
+		{
+			FImGuiPropertyDrawContext MemberPropContext = Context;
+			MemberPropContext.SetInnerProperty(*It, Object, Object_CDO, nullptr);
+			PropertyWidget_DrawRow(MemberPropContext, INDEX_NONE);
+		}
+	}
+
+	static void DrawObjectProperty(FImGuiPropertyDrawContext Context, int32 ArrayIndex)
+	{
+		const FObjectPropertyBase* ObjectProperty = CastFieldChecked<FObjectPropertyBase>(Context.Property);
+		UObject* Object = ObjectProperty->GetObjectPropertyValue_InContainer(Context.PropertyContainer, IsStaticArrayProperty(ObjectProperty) ? ArrayIndex : 0);
+		if (!Object)
+		{
+			PropertyWidget_DrawPropertyWidgetRow(Context, ArrayIndex);
+			return;
+		}
+
+		const UClass* Class = Object ? Object->GetClass() : ObjectProperty->PropertyClass.Get();
+		FImGuiPropertyTypeCustomization* PropertyCustomization = PropertyTypeCustomizations.Find(Class->GetFName());
+
+		if (PropertyCustomization && PropertyCustomization->CustomRowFunc)
+		{
+			PropertyCustomization->CustomRowFunc(Context, ArrayIndex);
+		}
+		else if (PropertyWidget_DrawPropertyHeaderRow(Context, ArrayIndex))
+		{
+			DrawObjectPropertyInner(Context, ArrayIndex);
 		}
 	}
 
@@ -1170,6 +1256,7 @@ namespace FImGui
 
 		FStructProperty* KeyStructProperty = CastField<FStructProperty>(MapProperty->KeyProp);
 		FStructProperty* ValueStructProperty = CastField<FStructProperty>(MapProperty->ValueProp);
+		FObjectPropertyBase* ValueObjectProperty = IsEditInlineProperty(MapProperty) ? CastField<FObjectPropertyBase>(MapProperty->ValueProp) : nullptr;
 		if (KeyStructProperty)
 		{
 			//	> Collapsing Header: Element %i
@@ -1184,7 +1271,7 @@ namespace FImGui
 
 					FImGuiPropertyDrawContext KeyPropContext = Context;
 					KeyPropContext.SetInnerProperty(KeyStructProperty, PairPtr, PairPtr_CDO, Context.OwnerPropertyContainer);
-					DrawStructProperty(KeyPropContext, KeyStructProperty, ArrayIndex);
+					DrawStructProperty(KeyPropContext, ArrayIndex);
 				}
 
 				{
@@ -1194,7 +1281,11 @@ namespace FImGui
 					ValuePropContext.SetInnerProperty(MapProperty->ValueProp, PairPtr, PairPtr_CDO, Context.OwnerPropertyContainer);
 					if (ValueStructProperty)
 					{
-						DrawStructProperty(ValuePropContext, ValueStructProperty, ArrayIndex);
+						DrawStructProperty(ValuePropContext, ArrayIndex);
+					}
+					else if (ValueObjectProperty)
+					{
+						DrawObjectProperty(ValuePropContext, ArrayIndex);
 					}
 					else
 					{
@@ -1204,15 +1295,133 @@ namespace FImGui
 			}
 			return;
 		}
-		else if (ValueStructProperty)
+		else if (ValueStructProperty || ValueObjectProperty)
 		{
 			//	> Key Widget : %i Members -> customized property header to look like this
 			//		Members (inline struct)
+
 			FImGuiPropertyDrawContext KeyPropContext = Context;
 			KeyPropContext.SetInnerProperty(MapProperty->KeyProp, PairPtr, PairPtr_CDO, Context.OwnerPropertyContainer);
 			KeyPropContext.IndentLevel -= 1;
-			KeyPropContext.RowHeight = FMath::Max(KeyPropContext.RowHeight, PropertyWidget_GetDesiredRowHeight(ValueStructProperty));
-			DrawStructProperty(KeyPropContext, ValueStructProperty, ArrayIndex);
+
+			FImGuiPropertyDrawContext ValuePropContext = Context;
+			ValuePropContext.SetInnerProperty(MapProperty->ValueProp, PairPtr, PairPtr_CDO, Context.OwnerPropertyContainer);
+			ValuePropContext.IndentLevel -= 1;
+
+			const float DesiredRowHeight = FMath::Max(KeyPropContext.RowHeight, ValuePropContext.RowHeight);
+			ValuePropContext.RowHeight = DesiredRowHeight;
+
+			FImGuiPropertyTypeCustomization* PropertyCustomization = nullptr;
+			UObject* ValueObjectProperty_Value = nullptr;
+			{
+				FName PropertyNameForCustomization = NAME_None;
+				if (ValueStructProperty)
+				{
+					PropertyNameForCustomization = ValueStructProperty->Struct->GetFName();
+				}
+				else if (ValueObjectProperty)
+				{
+					ValueObjectProperty_Value = ValueObjectProperty->GetObjectPropertyValue_InContainer(ValuePropContext.PropertyContainer, 0);
+					PropertyNameForCustomization = ValueObjectProperty_Value ? ValueObjectProperty_Value->GetClass()->GetFName() : ValueObjectProperty->PropertyClass->GetFName();
+				}
+
+				PropertyCustomization = PropertyTypeCustomizations.Find(PropertyNameForCustomization);
+			}
+
+			bool bShowChildProperties = false;
+			{
+				if (PropertyCustomization && PropertyCustomization->CustomHeaderContentFunc)
+				{
+					bShowChildProperties = PropertyCustomization->CustomHeaderContentFunc(ValuePropContext, ArrayIndex, true);
+					if (!ImGui::GetCurrentWindow()->DC.IsSameLine)
+					{
+						ImGui::SameLine();
+					}
+				}
+				else if (!ValueObjectProperty || ValueObjectProperty_Value)
+				{
+					bShowChildProperties = PropertyWidget_BeginPropertyHeaderRow(ValuePropContext, ArrayIndex);
+				}
+				else
+				{
+					PropertyWidget_BeginPropertyWidgetRow(ValuePropContext, ArrayIndex);
+				}
+			}
+
+			if (KeyPropContext.RowHeight != DesiredRowHeight)
+			{
+				ensure(DesiredRowHeight > KeyPropContext.RowHeight);
+				FImGui::OffsetCursorY(FMath::CeilToFloat((DesiredRowHeight - KeyPropContext.RowHeight) * 0.5f));
+				KeyPropContext.RowHeight = DesiredRowHeight;
+			}
+			PropertyWidget_DrawPropertyWidget(KeyPropContext, 0);
+
+			ImGui::TableSetColumnIndex(1);
+			{
+				FImGui::OffsetCursorX(ImGui::GetStyle().ItemSpacing.x);
+
+				if (ValueStructProperty)
+				{
+					if (PropertyCustomization && PropertyCustomization->CustomValueContentFunc)
+					{
+						PropertyCustomization->CustomValueContentFunc(ValuePropContext, ArrayIndex);
+					}
+					else
+					{
+						ImGui::BeginGroup();
+						FImGui::OffsetCursorY(FMath::CeilToFloat((ValuePropContext.RowHeight - PropertyWidget_DefaultRowHeight) * 0.5f));
+
+						int32 MemberCount = 0;
+						for (TFieldIterator<FProperty> It(ValueStructProperty->Struct); It; ++It)
+						{
+							MemberCount++;
+						}
+						FImGui::TextBlockf(MemberCount > 1 ? "%i members" : "%i member", MemberCount);
+
+						ImGui::EndGroup();
+					}
+
+					ImGui::SameLine();
+				}
+				else if (ValueObjectProperty)
+				{
+					if (PropertyCustomization && PropertyCustomization->CustomValueContentFunc)
+					{
+						PropertyCustomization->CustomValueContentFunc(ValuePropContext, ArrayIndex);
+					}
+					else
+					{
+						ImGui::BeginGroup();
+						FImGui::OffsetCursorY(FMath::CeilToFloat((ValuePropContext.RowHeight - PropertyWidget_DefaultRowHeight) * 0.5f));
+
+						PropertyWidget_DrawPropertyWidget(ValuePropContext, 0);
+
+						ImGui::EndGroup();
+					}
+
+					ImGui::SameLine();
+				}
+
+				if (PropertyWidget_DrawContainerContextMenuWidget(KeyPropContext, ArrayIndex))
+				{
+				}
+			}
+
+			ImGui::TableSetColumnIndex(2);
+			{
+				if (PropertyWidget_DrawResetIcon(KeyPropContext, ArrayIndex))
+				{
+				}
+			}
+
+			if (bShowChildProperties)
+			{
+				if (ValueStructProperty)
+					DrawStructPropertyInner(ValuePropContext, ArrayIndex);
+				else
+					DrawObjectPropertyInner(ValuePropContext, ArrayIndex);
+			}
+
 			return;
 		}
 
@@ -1249,12 +1458,14 @@ namespace FImGui
 
 			FImGuiNamedScope KeyScope{ "MapValue" };
 
+			ImGui::BeginGroup();
 			float DesiredRowHeight = PropertyWidget_GetDesiredRowHeight(MapProperty->ValueProp);
 			FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - DesiredRowHeight) * 0.5f));
 
 			FImGuiPropertyDrawContext ValuePropContext = Context;
 			ValuePropContext.SetInnerProperty(MapProperty->ValueProp, PairPtr, PairPtr_CDO, Context.PropertyContainer);
 			PropertyWidget_DrawPropertyWidget(ValuePropContext, 0);
+			ImGui::EndGroup();
 
 			ImGui::SameLine();
 
@@ -1280,6 +1491,7 @@ namespace FImGui
 
 		const FProperty* ValueProperty = OptionalProperty->GetValueProperty();
 		const FStructProperty* ValueStructProperty = CastField<FStructProperty>(ValueProperty);
+		const FObjectProperty* ValueObjectProperty = IsEditInlineProperty(OptionalProperty) ? CastField<FObjectProperty>(ValueProperty) : nullptr;
 		const bool bIsSet = OptionalProperty->IsSet(OptionalContainer);
 
 		Context.RowHeight = FImGui::PropertyWidget_GetDesiredRowHeight(ValueProperty);
@@ -1294,6 +1506,21 @@ namespace FImGui
 			ValuePropContext.PropertyContainer_CDO = GetPropertyDefaultValue(ValueProperty);
 		}
 
+		UObject* ObjectProperty_Value = nullptr;
+		FName PropertyNameForCustomization = NAME_None;
+		if (bIsSet)
+		{
+			if (ValueStructProperty)
+			{
+				PropertyNameForCustomization = ValueStructProperty->Struct->GetFName();
+			}
+			else if (ValueObjectProperty)
+			{
+				ObjectProperty_Value = ValueObjectProperty->GetObjectPropertyValue_InContainer(ValuePropContext.PropertyContainer, 0);
+				PropertyNameForCustomization = ObjectProperty_Value ? ObjectProperty_Value->GetClass()->GetFName() : ValueObjectProperty->PropertyClass->GetFName();
+			}
+		}
+
 		char LabelBuffer[128] = { 0 };
 		{
 			if (ArrayIndex == INDEX_NONE)
@@ -1306,9 +1533,9 @@ namespace FImGui
 			}
 		}
 
-		if (bIsSet && ValueStructProperty)
+		if (bIsSet && (ValueStructProperty || ObjectProperty_Value))
 		{
-			FImGuiPropertyTypeCustomization* PropertyCustomization = PropertyTypeCustomizations.Find(ValueStructProperty->Struct->GetFName());
+			FImGuiPropertyTypeCustomization* PropertyCustomization = PropertyTypeCustomizations.Find(PropertyNameForCustomization);
 			bool bShowChildProperties = false;
 			if (PropertyCustomization && PropertyCustomization->CustomHeaderContentFunc)
 			{
@@ -1318,6 +1545,7 @@ namespace FImGui
 			{
 				bShowChildProperties = PropertyWidget_BeginPropertyHeaderRow(ValuePropContext, INDEX_NONE);
 			}
+
 			// NOTE: Start a new group to avoid leaking line height to subsequent columns
 			// similar to what `PropertyWidget_BeginPropertyHeaderRow` does to patch `PrevLineTextBaseOffset`
 			ImGui::BeginGroup();
@@ -1333,7 +1561,7 @@ namespace FImGui
 				{
 					PropertyCustomization->CustomValueContentFunc(ValuePropContext, INDEX_NONE);
 				}
-				else
+				else if (ValueStructProperty)
 				{
 					ImGui::BeginGroup();
 					FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - PropertyWidget_DefaultRowHeight) * 0.5f));
@@ -1344,6 +1572,15 @@ namespace FImGui
 						MemberCount++;
 					}
 					FImGui::TextBlockf(MemberCount > 1 ? "%i members" : "%i member", MemberCount);
+
+					ImGui::EndGroup();
+				}
+				else if (ValueObjectProperty)
+				{
+					ImGui::BeginGroup();
+					FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - PropertyWidget_DefaultRowHeight) * 0.5f));
+
+					PropertyWidget_DrawPropertyWidget(ValuePropContext, 0);
 
 					ImGui::EndGroup();
 				}
@@ -1364,14 +1601,10 @@ namespace FImGui
 
 			if (bShowChildProperties)
 			{
-				void* StructContainer = ValueStructProperty->ContainerPtrToValuePtr<void>(ValuePropContext.PropertyContainer);
-				const void* StructContainer_CDO = !ValuePropContext.PropertyContainer_CDO ? nullptr : ValueStructProperty->ContainerPtrToValuePtr<void>(ValuePropContext.PropertyContainer_CDO);
-				for (TFieldIterator<FProperty> It(ValueStructProperty->Struct); It; ++It)
-				{
-					FImGuiPropertyDrawContext MemberPropContext = ValuePropContext;
-					MemberPropContext.SetInnerProperty(*It, StructContainer, StructContainer_CDO, ValuePropContext.PropertyContainer);
-					FImGui::PropertyWidget_DrawRow(MemberPropContext, INDEX_NONE);
-				}
+				if (ValueStructProperty)
+					DrawStructPropertyInner(ValuePropContext, INDEX_NONE);
+				else
+					DrawObjectPropertyInner(ValuePropContext, INDEX_NONE);
 			}
 		}
 		else
@@ -1492,19 +1725,7 @@ namespace FImGui
 
 		if (bReset)
 		{
-			bReset = ResetProperty(Property, PropertyContainer, PropertyContainer_CDO, ArrayIndex);
-			if (bReset)
-			{
-				// clear map value property if using the same row
-				if (const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>())
-				{
-					const bool bResetValueProperty = (OwnerMapProperty->KeyProp == Property) && !OwnerMapProperty->KeyProp->IsA(FStructProperty::StaticClass());
-					if (bResetValueProperty)
-					{
-						ResetProperty(OwnerMapProperty->ValueProp, PropertyContainer, PropertyContainer_CDO, ArrayIndex);
-					}
-				}
-			}
+			ImGuiPropertyWidgetUtils::QueuePropertyResetOperation(Context.Object, Property, PropertyContainer, PropertyContainer_CDO, ArrayIndex);			
 		}
 
 		return bReset;
@@ -1851,7 +2072,15 @@ namespace FImGui
 
 			FImGuiPropertyDrawContext SructPropContext = Context;
 			SructPropContext.RowHeight = PropertyWidget_GetDesiredRowHeight(Property);
-			DrawStructProperty(SructPropContext, StructProperty, ArrayIndex);
+			DrawStructProperty(SructPropContext, ArrayIndex);
+		}
+		else if (Property->IsA(FObjectPropertyBase::StaticClass()) && IsEditInlineProperty(Property) && !bIsMapKeyProp)
+		{
+			FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
+
+			FImGuiPropertyDrawContext ObjectPropContext = Context;
+			ObjectPropContext.RowHeight = PropertyWidget_GetDesiredRowHeight(Property);
+			DrawObjectProperty(ObjectPropContext, ArrayIndex);
 		}
 		else
 		{
@@ -1871,57 +2100,40 @@ namespace FImGui
 	bool PropertyWidget_DrawPropertyHeaderRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex)
 	{
 		const FProperty* Property = Context.Property;
-		bool bIsMapKeyProperty = false;
-		bool bIsMapValueProperty = false;
-		bool bMergeValuePropertyHeader = false;
-		const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>();
-		const FProperty* PropertyForStruct = Property;
-		if (OwnerMapProperty)
-		{
-			bIsMapKeyProperty = OwnerMapProperty->KeyProp == Property;
-			bIsMapValueProperty = OwnerMapProperty->ValueProp == Property;
-			bMergeValuePropertyHeader = bIsMapKeyProperty && (CastField<FStructProperty>(OwnerMapProperty->KeyProp) == nullptr) && (CastField<FStructProperty>(OwnerMapProperty->ValueProp) != nullptr);
-			if (bMergeValuePropertyHeader)
-			{
-				PropertyForStruct = OwnerMapProperty->ValueProp;
-			}
-		}
 
-		const FStructProperty* StructProperty = CastField<FStructProperty>(PropertyForStruct);
-		FImGuiPropertyTypeCustomization* PropertyCustomization = StructProperty ? PropertyTypeCustomizations.Find(StructProperty->Struct->GetFName()) : nullptr;
-
-		bool bShowChildProperties = false;
-		if (bMergeValuePropertyHeader)
+		FImGuiPropertyTypeCustomization* PropertyCustomization = nullptr;
+		const FStructProperty* StructProperty = nullptr;
+		const FObjectPropertyBase* ObjectProperty = nullptr;
 		{
-			if (PropertyCustomization && PropertyCustomization->CustomHeaderContentFunc)
+			if (IsStaticArrayProperty(Property))
 			{
-				bShowChildProperties = PropertyCustomization->CustomHeaderContentFunc(Context, ArrayIndex, true);
-				if (!ImGui::GetCurrentWindow()->DC.IsSameLine)
+				if (ArrayIndex != INDEX_NONE)
 				{
-					ImGui::SameLine();
+					StructProperty = CastField<FStructProperty>(Property);
+					ObjectProperty = IsEditInlineProperty(Property) ? CastField<FObjectPropertyBase>(Property) : nullptr;
 				}
 			}
 			else
 			{
-				bShowChildProperties = PropertyWidget_BeginPropertyHeaderRow(Context, ArrayIndex);
+				StructProperty = CastField<FStructProperty>(Property);
+				ObjectProperty = IsEditInlineProperty(Property) ? CastField<FObjectPropertyBase>(Property) : nullptr;
 			}
 
-			FImGuiPropertyDrawContext KeyPropContext = Context;
-			KeyPropContext.SetInnerProperty(
-				OwnerMapProperty->KeyProp,
-				OwnerMapProperty->KeyProp->ContainerPtrToValuePtr<void>(Context.PropertyContainer),
-				OwnerMapProperty->KeyProp->ContainerPtrToValuePtr<void>(Context.PropertyContainer), Context.OwnerPropertyContainer);
-			if (KeyPropContext.RowHeight != Context.RowHeight)
+			FName PropertyNameForCustomization = NAME_None;
+			if (StructProperty)
 			{
-				// inline header row height should always be greater than equal to key widget height
-				ensure(Context.RowHeight > KeyPropContext.RowHeight);
-
-				FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - KeyPropContext.RowHeight) * 0.5f));
-				KeyPropContext.RowHeight = Context.RowHeight;
+				PropertyNameForCustomization = StructProperty->Struct->GetFName();
 			}
-			PropertyWidget_DrawPropertyWidget(KeyPropContext, 0);
+			else if (ObjectProperty)
+			{
+				UObject* Object = ObjectProperty->GetObjectPropertyValue_InContainer(Context.PropertyContainer, IsStaticArrayProperty(ObjectProperty) ? ArrayIndex : 0);
+				PropertyNameForCustomization = Object ? Object->GetClass()->GetFName() : ObjectProperty->PropertyClass->GetFName();
+			}
+			PropertyCustomization = PropertyTypeCustomizations.Find(PropertyNameForCustomization);
 		}
-		else if (PropertyCustomization && PropertyCustomization->CustomHeaderContentFunc)
+
+		bool bShowChildProperties = false;
+		if (PropertyCustomization && PropertyCustomization->CustomHeaderContentFunc)
 		{
 			bShowChildProperties = PropertyCustomization->CustomHeaderContentFunc(Context, ArrayIndex, false);
 			// NOTE: no need for `ImGui::SameLine()` as this is the last element in this column
@@ -1931,27 +2143,18 @@ namespace FImGui
 			bShowChildProperties = PropertyWidget_BeginPropertyHeaderRow(Context, ArrayIndex);
 
 			char LabelBuffer[128] = { 0 };
-			if (bIsMapKeyProperty || bIsMapValueProperty)
+			if (ArrayIndex == INDEX_NONE)
 			{
-				if (bMergeValuePropertyHeader)
-				{
-					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "##Key");
-				}
-				else
-				{
-					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s (%s)", bIsMapKeyProperty ? "Key" : "Value", TCHAR_TO_UTF8(*Property->GetCPPType()));
-				}
+				FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s", TCHAR_TO_UTF8(*Property->GetName()));
+			}
+			else if (const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>())
+			{
+				const bool bIsMapKeyProperty = OwnerMapProperty->KeyProp == Property;
+				FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s (%s)", bIsMapKeyProperty ? "Key" : "Value", TCHAR_TO_UTF8(*Property->GetCPPType()));
 			}
 			else
 			{
-				if (ArrayIndex == INDEX_NONE)
-				{
-					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s", TCHAR_TO_UTF8(*Property->GetName()));
-				}
-				else
-				{
-					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "Index [ %i ]", ArrayIndex);
-				}
+				FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "Index [ %i ]", ArrayIndex);
 			}
 
 			FImGui::TextBlock(LabelBuffer);
@@ -2014,6 +2217,19 @@ namespace FImGui
 				{
 				}
 			}
+			else if (ObjectProperty)
+			{
+				ImGui::BeginGroup();
+				FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - PropertyWidget_DefaultRowHeight) * 0.5f));
+				PropertyWidget_DrawPropertyWidget(Context, IsStaticArrayProperty(Property) ? ArrayIndex : INDEX_NONE);
+				ImGui::EndGroup();
+
+				ImGui::SameLine();
+
+				if (PropertyWidget_DrawContainerContextMenuWidget(Context, ArrayIndex))
+				{
+				}
+			}
 		}
 
 		ImGui::TableSetColumnIndex(2);
@@ -2039,38 +2255,18 @@ namespace FImGui
 		const FProperty* Property = Context.Property;
 		char LabelBuffer[128] = { 0 };
 		{
-			bool bIsMapKeyProperty = false;
-			bool bIsMapValueProperty = false;
-			bool bMergeValuePropertyHeader = false;
-			const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>();
-			if (OwnerMapProperty)
+			if (ArrayIndex == INDEX_NONE)
 			{
-				bIsMapKeyProperty = OwnerMapProperty->KeyProp == Property;
-				bIsMapValueProperty = OwnerMapProperty->ValueProp == Property;
-				bMergeValuePropertyHeader = bIsMapKeyProperty && (CastField<FStructProperty>(OwnerMapProperty->KeyProp) == nullptr) && (CastField<FStructProperty>(OwnerMapProperty->ValueProp) != nullptr);
+				FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s", TCHAR_TO_UTF8(*Property->GetName()));
 			}
-
-			if (bIsMapKeyProperty || bIsMapValueProperty)
+			else if (const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>())
 			{
-				if (bMergeValuePropertyHeader)
-				{
-					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "##Key");
-				}
-				else
-				{
-					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s (%s)", bIsMapKeyProperty ? "Key" : "Value", TCHAR_TO_UTF8(*Property->GetCPPType()));
-				}
+				const bool bIsMapKeyProperty = OwnerMapProperty->KeyProp == Property;
+				FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s (%s)", bIsMapKeyProperty ? "Key" : "Value", TCHAR_TO_UTF8(*Property->GetCPPType()));
 			}
 			else
 			{
-				if (ArrayIndex == INDEX_NONE)
-				{
-					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s", TCHAR_TO_UTF8(*Property->GetName()));
-				}
-				else
-				{
-					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "Index [ %i ]", ArrayIndex);
-				}
+				FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "Index [ %i ]", ArrayIndex);
 			}
 		}
 
@@ -2275,8 +2471,10 @@ namespace FImGui
 		FSoftObjectPtr CurrentAsset{};
 		const UClass* AssetClass = nullptr;
 
+		const FObjectProperty* ObjectProperty = CastField<FObjectProperty>(Context.Property);
 		const FClassProperty* ClassProperty = CastField<FClassProperty>(Context.Property);
 		const FSoftClassProperty* SoftClassProperty = CastField<FSoftClassProperty>(Context.Property);
+		const bool bIsEditInlineObjectProperty = ObjectProperty && IsEditInlineProperty(Context.Property);
 		if (ClassProperty)
 		{
 			CurrentAsset = Cast<UClass>(*ClassProperty->GetPropertyValuePtr_InContainer(Context.PropertyContainer, ArrayIndex));
@@ -2290,10 +2488,26 @@ namespace FImGui
 		else if (FImGui::IsSoftClassPathProperty(Context.Property))
 		{
 			AssetClass = UObject::StaticClass();
+#if WITH_METADATA
+			const UClass* MetaClass = FindClass(Context.Property->GetMetaData("MetaClass"));
+			if (MetaClass)
+			{
+				AssetClass = MetaClass;
+			}
+#endif
 
 			FSoftClassPath SoftClassPath;
 			Context.Property->GetSingleValue_InContainer(Context.PropertyContainer, &SoftClassPath, ArrayIndex);
 			CurrentAsset = SoftClassPath;
+		}
+		else if (bIsEditInlineObjectProperty)
+		{
+			AssetClass = ObjectProperty->PropertyClass.Get();
+			TObjectPtr<UObject> CurrentObject = *ObjectProperty->GetPropertyValuePtr_InContainer(Context.PropertyContainer, ArrayIndex);
+			if (CurrentObject)
+			{
+				CurrentAsset = CurrentObject->GetClass();
+			}
 		}
 
 		if (!AssetClass)
@@ -2335,7 +2549,7 @@ namespace FImGui
 #endif
 		}
 
-		bModified = ClassPicker->Draw(Context.TickContext, "##Class", CurrentAsset);
+		bModified = ClassPicker->Draw(Context.TickContext, "##Class", CurrentAsset, bIsEditInlineObjectProperty ? EImGuiClassPickerFlags::DisableIcons : EImGuiClassPickerFlags::None);
 		if (bModified)
 		{
 			if (ClassProperty)
@@ -2350,6 +2564,16 @@ namespace FImGui
 			{
 				FSoftObjectPath SoftObjectPath = CurrentAsset.ToSoftObjectPath();
 				Context.Property->SetSingleValue_InContainer(Context.PropertyContainer, &SoftObjectPath, ArrayIndex);
+			}
+			else if (bIsEditInlineObjectProperty)
+			{
+				// TODO: not sure if this is the best way to handle this
+				const UClass* Class = Cast<UClass>(CurrentAsset.LoadSynchronous());
+				if (Class)
+				{
+					UObject* NewUObject = NewObject<UObject>(Context.Object, Class);
+					ObjectProperty->SetObjectPropertyValue_InContainer(Context.PropertyContainer, NewUObject, ArrayIndex);
+				}
 			}
 		}
 

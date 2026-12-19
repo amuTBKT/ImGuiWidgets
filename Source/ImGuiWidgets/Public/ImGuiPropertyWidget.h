@@ -47,11 +47,32 @@ namespace FImGui
 		const FStructProperty* StructProp = CastField<const FStructProperty>(Property);
 		return StructProp && StructProp->Struct == TBaseStructure<FSoftClassPath>::Get();
 	}
+	FORCEINLINE bool IsEditInlineProperty(TNonNullPtr<const FProperty> Property)
+	{
+#if WITH_METADATA
+		const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>();
+		if (OwnerMapProperty && OwnerMapProperty->KeyProp == Property)
+		{
+			return false;
+		}
+
+		static const FName EditInlineMeta("EditInline");
+		if (Property->HasMetaData(EditInlineMeta))
+		{
+			return true;
+		}
+
+		// TODO: maybe need to check if owner is a container here?
+		const FProperty* OwnerProperty = Property->GetOwner<FProperty>();
+		return OwnerProperty ? OwnerProperty->HasMetaData(EditInlineMeta) : false;
+#else
+		return false;
+#endif
+	}
 	FORCEINLINE bool IsAssetProperty(TNonNullPtr<const FProperty> Property)
 	{
 #if WITH_METADATA
-		static const FName EditInlineMeta("EditInline");
-		if (Property->HasMetaData(EditInlineMeta))
+		if (IsEditInlineProperty(Property))
 		{
 			return false;
 		}
@@ -156,7 +177,7 @@ namespace FImGui
 		}
 		return true;
 	}
-	FORCEINLINE bool ResetProperty(TNonNullPtr<const FProperty> Property, void* PropertyContainer, const void* PropertyContainer_CDO, int32 ArrayIndex)
+	FORCEINLINE void ResetProperty(TNonNullPtr<const FProperty> Property, void* PropertyContainer, const void* PropertyContainer_CDO, int32 ArrayIndex)
 	{
 		if (PropertyContainer_CDO)
 		{
@@ -169,7 +190,6 @@ namespace FImGui
 		{
 			Property->ClearValue_InContainer(PropertyContainer, FMath::Max(0, ArrayIndex));
 		}
-		return true;
 	}
 	IMGUIWIDGETS_API float PropertyWidget_GetDesiredRowHeight(TNonNullPtr<const FProperty> Property);
 
