@@ -446,6 +446,7 @@ bool FImGuiClassPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 
 	FImGuiNamedScope WidgetScope{ Label };
 
+	const bool bShowClassIcons = !EnumHasAnyFlags(Flags, EImGuiClassPickerFlags::DisableIcons);
 	auto& ClassContainer = ClassPickerUtils::GetClassContainer();
 	const auto& AvailableClasses = ClassContainer.GetAvailableClasses();
 
@@ -694,7 +695,7 @@ bool FImGuiClassPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 
 	auto Add_ClassViewer = [&](FSoftObjectPtr& InOutSoftClassPtr) -> ImVec2
 	{
-		const float ClassViewerComboxBoxWidth = FMath::Clamp(256.f * GlobalScale, 70.f * GlobalScale, ImGui::GetContentRegionAvail().x - 100.f * GlobalScale);
+		const float ClassViewerComboxBoxWidth = FMath::Clamp(256.f * GlobalScale, 70.f * GlobalScale, ImGui::GetContentRegionAvail().x - (bShowClassIcons ? 100.f * GlobalScale : 0.f));
 		constexpr int32 PreviewTextCapacity = 64;
 		const int32 PreviewTextMaxLength = FMath::Clamp(FMath::CeilToInt(1.75f * ClassViewerComboxBoxWidth / ImGui::GetFontSize()) - 1, 4, PreviewTextCapacity);
 
@@ -878,34 +879,38 @@ bool FImGuiClassPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 			ImGui::BeginGroup();
 			{
 				const ImVec2 ClassViewerComboBoxSize = Add_ClassViewer(SelectedSoftClassPtr);
-				const float IconSize = ImTrunc(ClassViewerComboBoxSize.y * 0.75f);
-				const float IconPaddingTop = 2.f;
 
-				ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2());
-				ImGui::PushStyleVarX(ImGuiStyleVar_ItemSpacing, 4.f);
+				if (bShowClassIcons)
+				{
+					const float IconSize = ImTrunc(ClassViewerComboBoxSize.y * 0.75f);
+					const float IconPaddingTop = 2.f;
+
+					ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2());
+					ImGui::PushStyleVarX(ImGuiStyleVar_ItemSpacing, 4.f);
 
 #if WITH_EDITOR
-				ImGui::SameLine();
-				ImGui::SetCursorPosY(ImGui::GetCursorPosY() + IconPaddingTop);
-				Add_UseSelectedAssetButton(SelectedSoftClassPtr, IconSize);
-
-				ImGui::SameLine();
-				ImGui::SetCursorPosY(ImGui::GetCursorPosY() + IconPaddingTop);
-				Add_BrowseToAssetButton(SelectedSoftClassPtr, IconSize);
-
-				if (FKismetEditorUtilities::CanCreateBlueprintOfClass(BaseClass))
-				{
 					ImGui::SameLine();
 					ImGui::SetCursorPosY(ImGui::GetCursorPosY() + IconPaddingTop);
-					Add_CreateBlueprintButton(SelectedSoftClassPtr, IconSize);
-				}
+					Add_UseSelectedAssetButton(SelectedSoftClassPtr, IconSize);
+
+					ImGui::SameLine();
+					ImGui::SetCursorPosY(ImGui::GetCursorPosY() + IconPaddingTop);
+					Add_BrowseToAssetButton(SelectedSoftClassPtr, IconSize);
+
+					if (FKismetEditorUtilities::CanCreateBlueprintOfClass(BaseClass))
+					{
+						ImGui::SameLine();
+						ImGui::SetCursorPosY(ImGui::GetCursorPosY() + IconPaddingTop);
+						Add_CreateBlueprintButton(SelectedSoftClassPtr, IconSize);
+					}
 #endif
 
-				ImGui::SameLine();
-				ImGui::SetCursorPosY(ImGui::GetCursorPosY() + IconPaddingTop);
-				Add_ClearValueButton(SelectedSoftClassPtr, IconSize);
+					ImGui::SameLine();
+					ImGui::SetCursorPosY(ImGui::GetCursorPosY() + IconPaddingTop);
+					Add_ClearValueButton(SelectedSoftClassPtr, IconSize);
 
-				ImGui::PopStyleVar(2);
+					ImGui::PopStyleVar(2);
+				}
 			}
 			ImGui::EndGroup();
 			AssetDragDropArea = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());

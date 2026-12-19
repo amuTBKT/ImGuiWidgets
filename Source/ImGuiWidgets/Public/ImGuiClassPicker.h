@@ -9,8 +9,9 @@
 
 enum class EImGuiClassPickerFlags
 {
-	None		 = 0,
-	ShowListOnly = 1 << 0,	// Draw only asset list box, can be used with ImGui::BeginMenu
+	None			= 0,
+	DisableIcons	= 1 << 0,	// Disable icons for creating/clearing/browsing class asset
+	ShowListOnly	= 1 << 1,	// Draw only asset list box, can be used with ImGui::BeginMenu
 };
 ENUM_CLASS_FLAGS(EImGuiClassPickerFlags);
 
