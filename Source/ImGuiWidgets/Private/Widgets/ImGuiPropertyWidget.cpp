@@ -22,8 +22,13 @@
 namespace FImGui
 {
 #if WITH_METADATA
-	const UClass* FindClass(const FString& InClassName)
+	FORCEINLINE const UClass* FindClass(const FString& InClassName)
 	{
+		if (InClassName.IsEmpty())
+		{
+			return nullptr;
+		}
+
 		const UClass* Class = UClass::TryFindTypeSlow<const UClass>(InClassName, EFindFirstObjectOptions::EnsureIfAmbiguous);
 		if (!Class)
 		{
@@ -2474,6 +2479,7 @@ namespace FImGui
 		const FObjectProperty* ObjectProperty = CastField<FObjectProperty>(Context.Property);
 		const FClassProperty* ClassProperty = CastField<FClassProperty>(Context.Property);
 		const FSoftClassProperty* SoftClassProperty = CastField<FSoftClassProperty>(Context.Property);
+		const bool bIsSoftClassPathProperty = FImGui::IsSoftClassPathProperty(Context.Property);
 		const bool bIsEditInlineObjectProperty = ObjectProperty && IsEditInlineProperty(Context.Property);
 		if (ClassProperty)
 		{
@@ -2485,16 +2491,9 @@ namespace FImGui
 			CurrentAsset = *SoftClassProperty->GetPropertyValuePtr_InContainer(Context.PropertyContainer, ArrayIndex);
 			AssetClass = SoftClassProperty->MetaClass.Get();
 		}
-		else if (FImGui::IsSoftClassPathProperty(Context.Property))
+		else if (bIsSoftClassPathProperty)
 		{
 			AssetClass = UObject::StaticClass();
-#if WITH_METADATA
-			const UClass* MetaClass = FindClass(Context.Property->GetMetaData("MetaClass"));
-			if (MetaClass)
-			{
-				AssetClass = MetaClass;
-			}
-#endif
 
 			FSoftClassPath SoftClassPath;
 			Context.Property->GetSingleValue_InContainer(Context.PropertyContainer, &SoftClassPath, ArrayIndex);
@@ -2519,6 +2518,19 @@ namespace FImGui
 		auto* ClassPicker = ClassPickers.Find(Key);
 		if (!ClassPicker)
 		{
+#if WITH_METADATA
+			// NOTE: AssetClass is not used for hashing so we can defer meta class lookup here
+			// no need to spam this everframe (although its not expensive)
+			if (bIsSoftClassPathProperty)
+			{
+				const UClass* MetaClass = FindClass(Context.Property->GetMetaData("MetaClass"));
+				if (MetaClass)
+				{
+					AssetClass = MetaClass;
+				}
+			}
+#endif
+
 			ClassPicker = &ClassPickers.Add(Key, FImGuiClassPicker::MakeWidget(AssetClass));
 
 #if WITH_METADATA
@@ -2560,7 +2572,7 @@ namespace FImGui
 			{
 				SoftClassProperty->SetPropertyValue_InContainer(Context.PropertyContainer, CurrentAsset, ArrayIndex);
 			}
-			else if (FImGui::IsSoftClassPathProperty(Context.Property))
+			else if (bIsSoftClassPathProperty)
 			{
 				FSoftObjectPath SoftObjectPath = CurrentAsset.ToSoftObjectPath();
 				Context.Property->SetSingleValue_InContainer(Context.PropertyContainer, &SoftObjectPath, ArrayIndex);
