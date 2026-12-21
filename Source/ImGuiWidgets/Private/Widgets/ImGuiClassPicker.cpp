@@ -102,6 +102,10 @@ namespace ClassPickerUtils
 		{
 			LLM_SCOPE_BYTAG(ImGuiClassPicker);
 
+			FClassData NoneClassData{};
+			NoneClassData.DisplayName = "None";
+			AvailableClasses.Add(NoneClassData);
+
 			if (auto AssetRegistryModulePtr = FModuleManager::GetModulePtr<FAssetRegistryModule>(FName("AssetRegistry")))
 			{
 				IAssetRegistry& AssetRegistry = AssetRegistryModulePtr->Get();
@@ -175,7 +179,7 @@ namespace ClassPickerUtils
 				}
 			}
 
-			AvailableClasses.Sort([](const auto& A, const auto& B) { return SortClassDataPredicate(A, B); });
+			AlgoImpl::IntroSortInternal(GetData(AvailableClasses)+1, GetNum(AvailableClasses)-1, FIdentityFunctor(), [](const auto& A, const auto& B) { return SortClassDataPredicate(A, B); });
 		}
 
 		~FClassContainer()
@@ -282,7 +286,7 @@ namespace ClassPickerUtils
 				FSoftClassPath AssetClassPath = GetClassPathForAsset(AssetData);
 				FAnsiString AssetDisplayName = TCHAR_TO_UTF8(*AssetData.AssetName.ToString());
 
-				int32 InsertIndex = Algo::LowerBound(AvailableClasses, AssetDisplayName, [](const auto& A, const auto& B) { return A.DisplayName < B; });
+				int32 InsertIndex = AlgoImpl::LowerBoundInternal(GetData(AvailableClasses)+1, GetNum(AvailableClasses)-1, AssetDisplayName, FIdentityFunctor(), [](const auto& A, const auto& B) { return A.DisplayName < B; });
 				bool bExists = (AvailableClasses.IsValidIndex(InsertIndex) && AvailableClasses[InsertIndex].ClassPath == AssetClassPath);
 				if (!bExists && InsertIndex >= 0)
 				{
@@ -952,7 +956,14 @@ void FImGuiClassPicker::FilterAvailableClasses()
 
 	auto& ClassContainer = ClassPickerUtils::GetClassContainer();
 	const auto& AvailableClasses = ClassContainer.GetAvailableClasses();
-	for (int32 ClassIndex = 0; ClassIndex < AvailableClasses.Num(); ++ClassIndex)
+
+	check(AvailableClasses[0].ClassPath.IsNull());
+	if (TextFilter.PassFilter(AvailableClasses[0].DisplayName))
+	{
+		FilteredClassIndices.Add(0);
+	}
+
+	for (int32 ClassIndex = 1; ClassIndex < AvailableClasses.Num(); ++ClassIndex)
 	{
 		if (!ClassPickerUtils::IsClassChildOf(AvailableClasses[ClassIndex].ClassPath, BaseClassPath))
 		{

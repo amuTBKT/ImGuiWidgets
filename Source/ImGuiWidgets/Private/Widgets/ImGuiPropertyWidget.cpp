@@ -19,6 +19,340 @@
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////
 
+namespace ImGuiPropertyWidgetUtils
+{
+	void ShowError(const FText& ErrorText)
+	{
+		if (!FSlateApplication::IsInitialized())
+		{
+			return;
+		}
+
+		FNotificationInfo InvalidOperation(ErrorText);
+		InvalidOperation.ExpireDuration = 3.0f;
+		TSharedPtr<SNotificationItem> Notification = FSlateNotificationManager::Get().AddNotification(InvalidOperation);
+		if (Notification)
+		{
+			Notification->SetCompletionState(SNotificationItem::CS_Fail);
+		}
+	}
+
+	void ShowError_FailedReset_DuplicateEntry(bool bIsSetProperty)
+	{
+		if (bIsSetProperty)
+		{
+			ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateSetElement", "Duplicate elements are not allowed in Set properties."));
+		}
+		else
+		{
+			ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateMapKey", "Duplicate keys are not allowed in Map properties."));
+		}
+	}
+
+	void ShowError_FailedInsert_DuplicateEntry(bool bIsSetProperty)
+	{
+		if (bIsSetProperty)
+		{
+			ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateSetElement_Add", "Cannot add a new element to the set while an element with the same value exists."));
+		}
+		else
+		{
+			ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateMapKey_Add", "Cannot add a new key to the map while a key with the same value exists."));
+		}
+	}
+
+	void ShowError_FailedEdit_DuplicateEntry(bool bIsSetProperty)
+	{
+		if (bIsSetProperty)
+		{
+			ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateSetElement", "Duplicate elements are not allowed in Set properties."));
+		}
+		else
+		{
+			ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateMapKey", "Duplicate keys are not allowed in Map properties."));
+		}
+	}
+
+	struct FPropertyOperation
+	{
+		enum class EOperationType
+		{
+			Move,
+			Insert,
+			Duplicate,
+			Delete,
+			Clear,
+		};
+		static FPropertyOperation MakeMoveOperation(const FArrayProperty* Property, void* Container, int32 OldIndex, int32 NewIndex)
+		{
+			FPropertyOperation Result{};
+			Result.Property = Property;
+			Result.Container = Container;
+			Result.OperationType = EOperationType::Move;
+			Result.IndexA = OldIndex;
+			Result.IndexB = NewIndex;
+			return Result;
+		}
+		static FPropertyOperation MakeDuplicateOperation(const FArrayProperty* Property, void* Container, int32 Index)
+		{
+			FPropertyOperation Result{};
+			Result.Property = Property;
+			Result.Container = Container;
+			Result.IndexA = Index;
+			Result.OperationType = EOperationType::Duplicate;
+			return Result;
+		}
+		static FPropertyOperation MakeInsertOperation(const FProperty* Property, void* Container, int32 Index)
+		{
+			FPropertyOperation Result{};
+			Result.Property = Property;
+			Result.Container = Container;
+			Result.IndexA = Index;
+			Result.OperationType = EOperationType::Insert;
+			return Result;
+		}
+		static FPropertyOperation MakeDeleteOperation(const FProperty* Property, void* Container, int32 Index)
+		{
+			FPropertyOperation Result{};
+			Result.Property = Property;
+			Result.Container = Container;
+			Result.OperationType = EOperationType::Delete;
+			Result.IndexA = Index;
+			return Result;
+		}
+		static FPropertyOperation MakeClearOperation(const FProperty* Property, void* Container)
+		{
+			FPropertyOperation Result{};
+			Result.Property = Property;
+			Result.Container = Container;
+			Result.OperationType = EOperationType::Clear;
+			return Result;
+		}
+
+		void Apply_Array(const FArrayProperty* ArrayProperty) const
+		{
+			FScriptArrayHelper ArrayHelper(ArrayProperty, Container);
+
+			switch (OperationType)
+			{
+			case EOperationType::Move:
+			{
+				int32 OldIndex = IndexA;
+				int32 NewIndex = IndexB;
+
+				// when dragging to a greater index we push the element after the selected index
+				if (NewIndex > OldIndex)
+				{
+					NewIndex += 1;
+				}
+				else
+				{
+					OldIndex += 1;
+				}
+				ArrayHelper.InsertValues(NewIndex);
+
+				// copy and remove old element
+				ArrayProperty->Inner->CopySingleValue(ArrayHelper.GetElementPtr(NewIndex), ArrayHelper.GetElementPtr(OldIndex));
+				ArrayHelper.RemoveValues(OldIndex);
+			}break;
+			case EOperationType::Insert:
+			{
+				ArrayHelper.InsertValues(IndexA);
+			}break;
+			case EOperationType::Duplicate:
+			{
+				ArrayHelper.InsertValues(IndexA);
+				ArrayProperty->Inner->CopySingleValue(ArrayHelper.GetElementPtr(IndexA), ArrayHelper.GetElementPtr(IndexA + 1));
+			}break;
+			case EOperationType::Delete:
+			{
+				ArrayHelper.RemoveValues(IndexA);
+			}break;
+			case EOperationType::Clear:
+			{
+				ArrayHelper.EmptyValues();
+			}break;
+			default: checkNoEntry(); break;
+			}
+		}
+		void Apply_Set(const FSetProperty* SetProperty) const
+		{
+			FScriptSetHelper SetHelper(SetProperty, Container);
+			switch (OperationType)
+			{
+			case EOperationType::Insert:
+			{
+				const void* DefaultElementValue = FImGui::GetPropertyDefaultValue(SetHelper.ElementProp);
+				if (SetHelper.FindElementIndex(DefaultElementValue) != INDEX_NONE)
+				{
+					ImGuiPropertyWidgetUtils::ShowError_FailedInsert_DuplicateEntry(true);
+				}
+				else
+				{
+					SetHelper.AddElement(FImGui::GetPropertyDefaultValue(SetHelper.ElementProp));
+				}
+			}break;
+			case EOperationType::Clear:
+			{
+				SetHelper.EmptyElements();
+			}break;
+			case EOperationType::Delete:
+			{
+				SetHelper.RemoveAt(IndexA);
+			}break;
+			default: checkNoEntry(); break;
+			}
+		}
+		void Apply_Map(const FMapProperty* MapProperty) const
+		{
+			FScriptMapHelper MapHelper(MapProperty, Container);
+			switch (OperationType)
+			{
+			case EOperationType::Insert:
+			{
+				const void* DefaultKeyValue = FImGui::GetPropertyDefaultValue(MapHelper.KeyProp);
+				if (MapHelper.FindMapIndexWithKey(DefaultKeyValue) != INDEX_NONE)
+				{
+					ImGuiPropertyWidgetUtils::ShowError_FailedInsert_DuplicateEntry(false);
+				}
+				else
+				{
+					MapHelper.AddPair(DefaultKeyValue, FImGui::GetPropertyDefaultValue(MapProperty->ValueProp));
+				}
+			}break;
+			case EOperationType::Clear:
+			{
+				MapHelper.EmptyValues();
+			}break;
+			case EOperationType::Delete:
+			{
+				MapHelper.RemoveAt(IndexA);
+			}break;
+			default: checkNoEntry(); break;
+			}
+		}
+		void Apply_Optional(const FOptionalProperty* OptionalProperty) const
+		{
+			switch (OperationType)
+			{
+			case EOperationType::Insert:
+			{
+				OptionalProperty->MarkSetAndGetInitializedValuePointerToReplace(Container);
+			}break;
+			case EOperationType::Clear:
+			{
+				OptionalProperty->MarkUnset(Container);
+			}break;
+			default: checkNoEntry(); break;
+			}
+		}
+		void Apply() const
+		{
+			if (const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(Property))
+			{
+				Apply_Array(ArrayProperty);
+			}
+			else if (const FSetProperty* SetProperty = CastField<FSetProperty>(Property))
+			{
+				Apply_Set(SetProperty);
+			}
+			else if (const FMapProperty* MapProperty = CastField<FMapProperty>(Property))
+			{
+				Apply_Map(MapProperty);
+			}
+			else if (const FOptionalProperty* OptionalProperty = CastField<FOptionalProperty>(Property))
+			{
+				Apply_Optional(OptionalProperty);
+			}
+		}
+
+		const FProperty* Property = nullptr;
+		void* Container = nullptr;
+		EOperationType OperationType;
+
+		int32 IndexA = INDEX_NONE;
+		int32 IndexB = INDEX_NONE;
+	};
+
+	struct FPendingPropertyResetOperation
+	{
+		UObject* OuterObject = nullptr;
+		const FProperty* Property = nullptr;
+		void* PropertyContainer = nullptr;
+		const void* PropertyContainer_CDO = nullptr;
+		int32 ArrayIndex = INDEX_NONE;
+	};
+
+	static TArray<FPropertyOperation> PendingOperations;
+	static TArray<FPendingPropertyResetOperation> PendingPropertyResetOperations;
+
+	void QueueMoveOperation(const FArrayProperty* Property, void* Container, int32 OldIndex, int32 NewIndex)
+	{
+		if (ensureAlways(OldIndex != INDEX_NONE && NewIndex != INDEX_NONE))
+		{
+			PendingOperations.Add(FPropertyOperation::MakeMoveOperation(Property, Container, OldIndex, NewIndex));
+		}
+	}
+	void QueueDuplicateOperation(const FArrayProperty* Property, void* Container, int32 Index)
+	{
+		if (ensureAlways(Index != INDEX_NONE))
+		{
+			PendingOperations.Add(FPropertyOperation::MakeDuplicateOperation(Property, Container, Index));
+		}
+	}
+	void QueueInsertOperation(const FProperty* Property, void* Container, int32 Index)
+	{
+		if (ensureAlways(Index != INDEX_NONE))
+		{
+			PendingOperations.Add(FPropertyOperation::MakeInsertOperation(Property, Container, Index));
+		}
+	}
+	void QueueDeleteOperation(const FProperty* Property, void* Container, int32 Index)
+	{
+		if (ensureAlways(Index != INDEX_NONE))
+		{
+			PendingOperations.Add(FPropertyOperation::MakeDeleteOperation(Property, Container, Index));
+		}
+	}
+	void QueueClearOperation(const FProperty* Property, void* Container)
+	{
+		PendingOperations.Add(FPropertyOperation::MakeClearOperation(Property, Container));
+	}
+
+	void QueuePropertyResetOperation(UObject* OuterObject, const FProperty* Property, void* Container, const void* Container_CDO, int32 ArrayIndex)
+	{
+		check(OuterObject && Property && Container);
+		PendingPropertyResetOperations.Emplace(OuterObject, Property, Container, Container_CDO, ArrayIndex);
+	}
+
+	void FlushPendingOperations()
+	{
+		for (const auto& Operation : PendingOperations)
+		{
+			Operation.Apply();
+		}
+		PendingOperations.Reset();
+
+		for (const auto& Operation : PendingPropertyResetOperations)
+		{
+			FImGui::ResetProperty(Operation.Property, Operation.PropertyContainer, Operation.PropertyContainer_CDO, Operation.ArrayIndex);
+
+			// clear map value property if using the same row
+			if (const FMapProperty* OwnerMapProperty = Operation.Property->GetOwner<FMapProperty>())
+			{
+				if (OwnerMapProperty->KeyProp == Operation.Property)
+				{
+					const bool bResetValueProperty = !OwnerMapProperty->KeyProp->IsA(FStructProperty::StaticClass()) || FImGui::IsSoftClassPathProperty(OwnerMapProperty->KeyProp);
+					FImGui::ResetProperty(OwnerMapProperty->ValueProp, Operation.PropertyContainer, Operation.PropertyContainer_CDO, Operation.ArrayIndex);
+				}
+			}
+		}
+		PendingPropertyResetOperations.Reset();
+	}
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////////
+
 namespace FImGui
 {
 #if WITH_METADATA
@@ -478,305 +812,39 @@ namespace FImGui
 		}
 		return *ExistingValue;
 	}
+
+	bool TrySetPropertyValueVoidPtr(const FProperty* Property, void* PropertyContainer, int32 ArrayIndex, const void* Value, const void* OwnerPropertyContainer)
+	{
+		if (CanSetPropertyValue(Property, Value, OwnerPropertyContainer))
+		{
+			Property->SetSingleValue_InContainer(PropertyContainer, Value, ArrayIndex);
+			return true;
+		}
+		else
+		{
+			ImGuiPropertyWidgetUtils::ShowError_FailedEdit_DuplicateEntry(IsSetProperty(Property->GetOwner<FProperty>()));
+			return false;
+		}
+	}
+
+	template <typename TPropertyType, typename TValueType>
+	bool TrySetPropertyValue(const TPropertyType* Property, void* PropertyContainer, int32 ArrayIndex, const TValueType& Value, const void* OwnerPropertyContainer)
+	{
+		static_assert(std::is_same_v<typename TPropertyType::TCppType, TValueType>);
+		if (CanSetPropertyValue(Property, &Value, OwnerPropertyContainer))
+		{
+			Property->SetPropertyValue_InContainer(PropertyContainer, Value, ArrayIndex);
+			return true;
+		}
+		else
+		{
+			ImGuiPropertyWidgetUtils::ShowError_FailedEdit_DuplicateEntry(IsSetProperty(Property->GetOwner<FProperty>()));
+			return false;
+		}
+	}
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////
-
-namespace ImGuiPropertyWidgetUtils
-{
-	void ShowError(const FText& ErrorText)
-	{
-		if (!FSlateApplication::IsInitialized())
-		{
-			return;
-		}
-
-		FNotificationInfo InvalidOperation(ErrorText);
-		InvalidOperation.ExpireDuration = 3.0f;
-		TSharedPtr<SNotificationItem> Notification = FSlateNotificationManager::Get().AddNotification(InvalidOperation);
-		if (Notification)
-		{
-			Notification->SetCompletionState(SNotificationItem::CS_Fail);
-		}
-	}
-
-	struct FPropertyOperation
-	{
-		enum class EOperationType
-		{
-			Move,
-			Insert,
-			Duplicate,
-			Delete,
-			Clear,
-		};
-		static FPropertyOperation MakeMoveOperation(const FArrayProperty* Property, void* Container, int32 OldIndex, int32 NewIndex)
-		{
-			FPropertyOperation Result{};
-			Result.Property = Property;
-			Result.Container = Container;
-			Result.OperationType = EOperationType::Move;
-			Result.IndexA = OldIndex;
-			Result.IndexB = NewIndex;
-			return Result;
-		}
-		static FPropertyOperation MakeDuplicateOperation(const FArrayProperty* Property, void* Container, int32 Index)
-		{
-			FPropertyOperation Result{};
-			Result.Property = Property;
-			Result.Container = Container;
-			Result.IndexA = Index;
-			Result.OperationType = EOperationType::Duplicate;
-			return Result;
-		}
-		static FPropertyOperation MakeInsertOperation(const FProperty* Property, void* Container, int32 Index)
-		{
-			FPropertyOperation Result{};
-			Result.Property = Property;
-			Result.Container = Container;
-			Result.IndexA = Index;
-			Result.OperationType = EOperationType::Insert;
-			return Result;
-		}
-		static FPropertyOperation MakeDeleteOperation(const FProperty* Property, void* Container, int32 Index)
-		{
-			FPropertyOperation Result{};
-			Result.Property = Property;
-			Result.Container = Container;
-			Result.OperationType = EOperationType::Delete;
-			Result.IndexA = Index;
-			return Result;
-		}
-		static FPropertyOperation MakeClearOperation(const FProperty* Property, void* Container)
-		{
-			FPropertyOperation Result{};
-			Result.Property = Property;
-			Result.Container = Container;
-			Result.OperationType = EOperationType::Clear;
-			return Result;
-		}
-
-		void Apply_Array(const FArrayProperty* ArrayProperty) const
-		{
-			FScriptArrayHelper ArrayHelper(ArrayProperty, Container);
-
-			switch (OperationType)
-			{
-			case EOperationType::Move:
-			{
-				int32 OldIndex = IndexA;
-				int32 NewIndex = IndexB;
-
-				// when dragging to a greater index we push the element after the selected index
-				if (NewIndex > OldIndex)
-				{
-					NewIndex += 1;
-				}
-				else
-				{
-					OldIndex += 1;
-				}
-				ArrayHelper.InsertValues(NewIndex);
-
-				// copy and remove old element
-				ArrayProperty->Inner->CopySingleValue(ArrayHelper.GetElementPtr(NewIndex), ArrayHelper.GetElementPtr(OldIndex));
-				ArrayHelper.RemoveValues(OldIndex);
-			}break;
-			case EOperationType::Insert:
-			{
-				ArrayHelper.InsertValues(IndexA);
-			}break;
-			case EOperationType::Duplicate:
-			{
-				ArrayHelper.InsertValues(IndexA);
-				ArrayProperty->Inner->CopySingleValue(ArrayHelper.GetElementPtr(IndexA), ArrayHelper.GetElementPtr(IndexA + 1));
-			}break;
-			case EOperationType::Delete:
-			{
-				ArrayHelper.RemoveValues(IndexA);
-			}break;
-			case EOperationType::Clear:
-			{
-				ArrayHelper.EmptyValues();
-			}break;
-			default: checkNoEntry(); break;
-			}
-		}
-		void Apply_Set(const FSetProperty* SetProperty) const
-		{
-			FScriptSetHelper SetHelper(SetProperty, Container);
-			switch (OperationType)
-			{
-			case EOperationType::Insert:
-			{
-				const void* DefaultElementValue = FImGui::GetPropertyDefaultValue(SetHelper.ElementProp);
-				if (SetHelper.FindElementIndex(DefaultElementValue) != INDEX_NONE)
-				{
-					ImGuiPropertyWidgetUtils::ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateSetElement", "Duplicate elements are not allowed in Set properties."));
-				}
-				else
-				{
-					SetHelper.AddElement(FImGui::GetPropertyDefaultValue(SetHelper.ElementProp));
-				}
-			}break;
-			case EOperationType::Clear:
-			{
-				SetHelper.EmptyElements();
-			}break;
-			case EOperationType::Delete:
-			{
-				SetHelper.RemoveAt(IndexA);
-			}break;
-			default: checkNoEntry(); break;
-			}
-		}
-		void Apply_Map(const FMapProperty* MapProperty) const
-		{
-			FScriptMapHelper MapHelper(MapProperty, Container);
-			switch (OperationType)
-			{
-			case EOperationType::Insert:
-			{
-				const void* DefaultKeyValue = FImGui::GetPropertyDefaultValue(MapHelper.KeyProp);
-				if (MapHelper.FindMapIndexWithKey(DefaultKeyValue) != INDEX_NONE)
-				{
-					ImGuiPropertyWidgetUtils::ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateMapKey", "Duplicate keys are not allowed in Map properties."));
-				}
-				else
-				{
-					MapHelper.AddPair(DefaultKeyValue, FImGui::GetPropertyDefaultValue(MapProperty->ValueProp));
-				}
-			}break;
-			case EOperationType::Clear:
-			{
-				MapHelper.EmptyValues();
-			}break;
-			case EOperationType::Delete:
-			{
-				MapHelper.RemoveAt(IndexA);
-			}break;
-			default: checkNoEntry(); break;
-			}
-		}
-		void Apply_Optional(const FOptionalProperty* OptionalProperty) const
-		{
-			switch (OperationType)
-			{
-			case EOperationType::Insert:
-			{
-				OptionalProperty->MarkSetAndGetInitializedValuePointerToReplace(Container);
-			}break;
-			case EOperationType::Clear:
-			{
-				OptionalProperty->MarkUnset(Container);
-			}break;
-			default: checkNoEntry(); break;
-			}
-		}
-		void Apply() const
-		{
-			if (const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(Property))
-			{
-				Apply_Array(ArrayProperty);
-			}
-			else if (const FSetProperty* SetProperty = CastField<FSetProperty>(Property))
-			{
-				Apply_Set(SetProperty);
-			}
-			else if (const FMapProperty* MapProperty = CastField<FMapProperty>(Property))
-			{
-				Apply_Map(MapProperty);
-			}
-			else if (const FOptionalProperty* OptionalProperty = CastField<FOptionalProperty>(Property))
-			{
-				Apply_Optional(OptionalProperty);
-			}
-		}
-
-		const FProperty* Property = nullptr;
-		void* Container = nullptr;
-		EOperationType OperationType;
-
-		int32 IndexA = INDEX_NONE;
-		int32 IndexB = INDEX_NONE;
-	};
-
-	struct FPendingPropertyResetOperation
-	{
-		UObject* OuterObject = nullptr;
-		const FProperty* Property = nullptr;
-		void* PropertyContainer = nullptr;
-		const void* PropertyContainer_CDO = nullptr;
-		int32 ArrayIndex = INDEX_NONE;
-	};
-
-	static TArray<FPropertyOperation> PendingOperations;
-	static TArray<FPendingPropertyResetOperation> PendingPropertyResetOperations;
-
-	void QueueMoveOperation(const FArrayProperty* Property, void* Container, int32 OldIndex, int32 NewIndex)
-	{
-		if (ensureAlways(OldIndex != INDEX_NONE && NewIndex != INDEX_NONE))
-		{
-			PendingOperations.Add(FPropertyOperation::MakeMoveOperation(Property, Container, OldIndex, NewIndex));
-		}
-	}
-	void QueueDuplicateOperation(const FArrayProperty* Property, void* Container, int32 Index)
-	{
-		if (ensureAlways(Index != INDEX_NONE))
-		{
-			PendingOperations.Add(FPropertyOperation::MakeDuplicateOperation(Property, Container, Index));
-		}
-	}
-	void QueueInsertOperation(const FProperty* Property, void* Container, int32 Index)
-	{
-		if (ensureAlways(Index != INDEX_NONE))
-		{
-			PendingOperations.Add(FPropertyOperation::MakeInsertOperation(Property, Container, Index));
-		}
-	}
-	void QueueDeleteOperation(const FProperty* Property, void* Container, int32 Index)
-	{
-		if (ensureAlways(Index != INDEX_NONE))
-		{
-			PendingOperations.Add(FPropertyOperation::MakeDeleteOperation(Property, Container, Index));
-		}
-	}
-	void QueueClearOperation(const FProperty* Property, void* Container)
-	{
-		PendingOperations.Add(FPropertyOperation::MakeClearOperation(Property, Container));
-	}
-
-	void QueuePropertyResetOperation(UObject* OuterObject, const FProperty* Property, void* Container, const void* Container_CDO, int32 ArrayIndex)
-	{
-		check(OuterObject && Property && Container);
-		PendingPropertyResetOperations.Emplace(OuterObject, Property, Container, Container_CDO, ArrayIndex);
-	}
-
-	void FlushPendingOperations()
-	{
-		for (const auto& Operation : PendingOperations)
-		{
-			Operation.Apply();
-		}
-		PendingOperations.Reset();
-
-		for (const auto& Operation : PendingPropertyResetOperations)
-		{
-			FImGui::ResetProperty(Operation.Property, Operation.PropertyContainer, Operation.PropertyContainer_CDO, Operation.ArrayIndex);
-
-			// clear map value property if using the same row
-			if (const FMapProperty* OwnerMapProperty = Operation.Property->GetOwner<FMapProperty>())
-			{
-				const bool bResetValueProperty = (OwnerMapProperty->KeyProp == Operation.Property) && !OwnerMapProperty->KeyProp->IsA(FStructProperty::StaticClass());
-				if (bResetValueProperty)
-				{
-					FImGui::ResetProperty(OwnerMapProperty->ValueProp, Operation.PropertyContainer, Operation.PropertyContainer_CDO, Operation.ArrayIndex);
-				}
-			}
-		}
-		PendingPropertyResetOperations.Reset();
-	}
-}
 
 FImGuiPropertyWidget FImGuiPropertyWidget::MakeWidget()
 {
@@ -1259,8 +1327,8 @@ namespace FImGui
 		auto PairPtr = Context.PropertyContainer;
 		auto PairPtr_CDO = Context.PropertyContainer_CDO;
 
-		FStructProperty* KeyStructProperty = CastField<FStructProperty>(MapProperty->KeyProp);
-		FStructProperty* ValueStructProperty = CastField<FStructProperty>(MapProperty->ValueProp);
+		FStructProperty* KeyStructProperty = (IsAssetProperty(MapProperty->KeyProp) || IsSoftClassPathProperty(MapProperty->KeyProp)) ? nullptr : CastField<FStructProperty>(MapProperty->KeyProp);
+		FStructProperty* ValueStructProperty = (IsAssetProperty(MapProperty->ValueProp) || IsSoftClassPathProperty(MapProperty->ValueProp)) ? nullptr : CastField<FStructProperty>(MapProperty->ValueProp);
 		FObjectPropertyBase* ValueObjectProperty = IsEditInlineProperty(MapProperty) ? CastField<FObjectPropertyBase>(MapProperty->ValueProp) : nullptr;
 		if (KeyStructProperty)
 		{
@@ -1447,13 +1515,13 @@ namespace FImGui
 		PropertyWidget_DrawRowIndent(Context);
 		FImGui::OffsetCursorX(ImGui::GetStyle().IndentSpacing);
 		{
-			FImGuiNamedScope KeyScope{ "MapKey" };
+			FImGuiNamedScope KeyPropScope{ 0 };
 
 			float DesiredRowHeight = PropertyWidget_GetDesiredRowHeight(MapProperty->KeyProp);
 			FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - DesiredRowHeight) * 0.5f));
 
 			FImGuiPropertyDrawContext KeyPropContext = Context;
-			KeyPropContext.SetInnerProperty(MapProperty->KeyProp, PairPtr, PairPtr_CDO, Context.PropertyContainer);
+			KeyPropContext.SetInnerProperty(MapProperty->KeyProp, PairPtr, PairPtr_CDO, Context.OwnerPropertyContainer);
 			PropertyWidget_DrawPropertyWidget(KeyPropContext, 0);
 		}
 
@@ -1461,14 +1529,14 @@ namespace FImGui
 		{
 			FImGui::OffsetCursorX(ImGui::GetStyle().ItemSpacing.x);
 
-			FImGuiNamedScope KeyScope{ "MapValue" };
+			FImGuiNamedScope ValuePropScope{ 1 };
 
 			ImGui::BeginGroup();
 			float DesiredRowHeight = PropertyWidget_GetDesiredRowHeight(MapProperty->ValueProp);
 			FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - DesiredRowHeight) * 0.5f));
 
 			FImGuiPropertyDrawContext ValuePropContext = Context;
-			ValuePropContext.SetInnerProperty(MapProperty->ValueProp, PairPtr, PairPtr_CDO, Context.PropertyContainer);
+			ValuePropContext.SetInnerProperty(MapProperty->ValueProp, PairPtr, PairPtr_CDO, Context.OwnerPropertyContainer);
 			PropertyWidget_DrawPropertyWidget(ValuePropContext, 0);
 			ImGui::EndGroup();
 
@@ -1495,7 +1563,7 @@ namespace FImGui
 		const void* OptionalContainer_CDO = Context.PropertyContainer_CDO ? OptionalProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO) : nullptr;
 
 		const FProperty* ValueProperty = OptionalProperty->GetValueProperty();
-		const FStructProperty* ValueStructProperty = CastField<FStructProperty>(ValueProperty);
+		const FStructProperty* ValueStructProperty = (IsAssetProperty(ValueProperty) || IsSoftClassPathProperty(ValueProperty)) ? nullptr : CastField<FStructProperty>(ValueProperty);
 		const FObjectProperty* ValueObjectProperty = IsEditInlineProperty(OptionalProperty) ? CastField<FObjectProperty>(ValueProperty) : nullptr;
 		const bool bIsSet = OptionalProperty->IsSet(OptionalContainer);
 
@@ -1716,21 +1784,14 @@ namespace FImGui
 		if (bReset && !CanResetProperty(Property, PropertyContainer, PropertyContainer_CDO, Context.OwnerPropertyContainer, ArrayIndex))
 		{
 			bReset = false;
-			if (Property->GetOwner<FSetProperty>())
-			{
-				ImGuiPropertyWidgetUtils::ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateSetElement", "Duplicate elements are not allowed in Set properties."));
-			}
-			else
-			{
-				ImGuiPropertyWidgetUtils::ShowError(NSLOCTEXT("PropertyHandleImplementation", "DuplicateMapKey", "Duplicate keys are not allowed in Map properties."));
-			}
+			ImGuiPropertyWidgetUtils::ShowError_FailedReset_DuplicateEntry(IsSetProperty(Property->GetOwner<FProperty>()));
 		}
 
 		// TODO: Property changed events
 
 		if (bReset)
 		{
-			ImGuiPropertyWidgetUtils::QueuePropertyResetOperation(Context.Object, Property, PropertyContainer, PropertyContainer_CDO, ArrayIndex);			
+			ImGuiPropertyWidgetUtils::QueuePropertyResetOperation(Context.Object, Property, PropertyContainer, PropertyContainer_CDO, ArrayIndex);
 		}
 
 		return bReset;
@@ -2428,13 +2489,27 @@ namespace FImGui
 			AssetPicker = &AssetPickers.Add(Key, FImGuiAssetPicker::MakeWidget(AssetClass));
 
 #if WITH_METADATA
-			TArray<const UClass*> AllowedClasses = GetClassesFromMetadataString(Context.Property->GetMetaData(IMGUI_FNAME("AllowedClasses")));
+			const FProperty* PropertyForMetadata = Context.Property;
+			if (const FArrayProperty* OwnerArrayProperty = PropertyForMetadata->GetOwner<FArrayProperty>())
+			{
+				PropertyForMetadata = OwnerArrayProperty;
+			}
+			else if (const FSetProperty* OwnerSetProperty = PropertyForMetadata->GetOwner<FSetProperty>())
+			{
+				PropertyForMetadata = OwnerSetProperty;
+			}
+			else if (const FMapProperty* OwnerMapProperty = PropertyForMetadata->GetOwner<FMapProperty>())
+			{
+				PropertyForMetadata = OwnerMapProperty;
+			}
+
+			TArray<const UClass*> AllowedClasses = GetClassesFromMetadataString(PropertyForMetadata->GetMetaData(IMGUI_FNAME("AllowedClasses")));
 			for (const UClass* Class : AllowedClasses)
 			{
 				AssetPicker->EnableFilter(FImGuiAllowedClassFilter(Class));
 			}
 
-			TArray<const UClass*> DisallowedClasses = GetClassesFromMetadataString(Context.Property->GetMetaData(IMGUI_FNAME("DisallowedClasses")));
+			TArray<const UClass*> DisallowedClasses = GetClassesFromMetadataString(PropertyForMetadata->GetMetaData(IMGUI_FNAME("DisallowedClasses")));
 			for (const UClass* Class : DisallowedClasses)
 			{
 				AssetPicker->EnableFilter(FImGuiDisallowedClassFilter(Class));
@@ -2447,20 +2522,22 @@ namespace FImGui
 		{
 			if (ObjectProperty)
 			{
-				ObjectProperty->SetPropertyValue_InContainer(Context.PropertyContainer, CurrentAsset.LoadSynchronous(), ArrayIndex);
+				TObjectPtr<UObject> NewValue = CurrentAsset.LoadSynchronous();
+				bModified = TrySetPropertyValue(ObjectProperty, Context.PropertyContainer, ArrayIndex, NewValue, Context.OwnerPropertyContainer);
 			}
 			else if (SoftObjectProperty)
 			{
-				SoftObjectProperty->SetPropertyValue_InContainer(Context.PropertyContainer, CurrentAsset, ArrayIndex);
+				bModified = TrySetPropertyValue(SoftObjectProperty, Context.PropertyContainer, ArrayIndex, CurrentAsset, Context.OwnerPropertyContainer);
 			}
 			else if (WeakObjectProperty)
 			{
-				WeakObjectProperty->SetPropertyValue_InContainer(Context.PropertyContainer, CurrentAsset.LoadSynchronous(), ArrayIndex);
+				FWeakObjectPtr NewValue = CurrentAsset.LoadSynchronous();
+				bModified = TrySetPropertyValue(WeakObjectProperty, Context.PropertyContainer, ArrayIndex, NewValue, Context.OwnerPropertyContainer);
 			}
 			else if (FImGui::IsSoftObjectPathProperty(Context.Property))
 			{
-				FSoftObjectPath SoftObjectPath = CurrentAsset.ToSoftObjectPath();
-				Context.Property->SetSingleValue_InContainer(Context.PropertyContainer, &SoftObjectPath, ArrayIndex);
+				FSoftObjectPath NewValue = CurrentAsset.ToSoftObjectPath();
+				bModified = TrySetPropertyValueVoidPtr(Context.Property, Context.PropertyContainer, ArrayIndex, &NewValue, Context.OwnerPropertyContainer);
 			}
 			else
 				checkNoEntry();
@@ -2519,11 +2596,25 @@ namespace FImGui
 		if (!ClassPicker)
 		{
 #if WITH_METADATA
+			const FProperty* PropertyForMetadata = Context.Property;
+			if (const FArrayProperty* OwnerArrayProperty = PropertyForMetadata->GetOwner<FArrayProperty>())
+			{
+				PropertyForMetadata = OwnerArrayProperty;
+			}
+			else if (const FSetProperty* OwnerSetProperty = PropertyForMetadata->GetOwner<FSetProperty>())
+			{
+				PropertyForMetadata = OwnerSetProperty;
+			}
+			else if (const FMapProperty* OwnerMapProperty = PropertyForMetadata->GetOwner<FMapProperty>())
+			{
+				PropertyForMetadata = OwnerMapProperty;
+			}
+
 			// NOTE: AssetClass is not used for hashing so we can defer meta class lookup here
 			// no need to spam this everframe (although its not expensive)
 			if (bIsSoftClassPathProperty)
 			{
-				const UClass* MetaClass = FindClass(Context.Property->GetMetaData("MetaClass"));
+				const UClass* MetaClass = FindClass(PropertyForMetadata->GetMetaData("MetaClass"));
 				if (MetaClass)
 				{
 					AssetClass = MetaClass;
@@ -2534,25 +2625,25 @@ namespace FImGui
 			ClassPicker = &ClassPickers.Add(Key, FImGuiClassPicker::MakeWidget(AssetClass));
 
 #if WITH_METADATA
-			TArray<const UClass*> AllowedClasses = GetClassesFromMetadataString(Context.Property->GetMetaData(IMGUI_FNAME("AllowedClasses")));
+			TArray<const UClass*> AllowedClasses = GetClassesFromMetadataString(PropertyForMetadata->GetMetaData(IMGUI_FNAME("AllowedClasses")));
 			for (const UClass* Class : AllowedClasses)
 			{
 				ClassPicker->EnableFilter(FImGuiAllowedClassFilter(Class));
 			}
 
-			TArray<const UClass*> DisallowedClasses = GetClassesFromMetadataString(Context.Property->GetMetaData(IMGUI_FNAME("DisallowedClasses")));
+			TArray<const UClass*> DisallowedClasses = GetClassesFromMetadataString(PropertyForMetadata->GetMetaData(IMGUI_FNAME("DisallowedClasses")));
 			for (const UClass* Class : DisallowedClasses)
 			{
 				ClassPicker->EnableFilter(FImGuiDisallowedClassFilter(Class));
 			}
 
-			const FString& AllowAbstractClasses = Context.Property->GetMetaData(IMGUI_FNAME("AllowAbstract"));
-			if (AllowAbstractClasses.TrimStartAndEnd().Compare("false", ESearchCase::IgnoreCase))
+			const FString& AllowAbstractClasses = PropertyForMetadata->GetMetaData(IMGUI_FNAME("AllowAbstract"));
+			if (AllowAbstractClasses.TrimStartAndEnd().Compare("false", ESearchCase::IgnoreCase) == 0)
 			{
 				ClassPicker->EnableFilter(FImGuiDisallowAbstractClassFilter());
 			}
 
-			const FString& MustImplementInterfaceClassString = Context.Property->GetMetaData(IMGUI_FNAME("MustImplement"));
+			const FString& MustImplementInterfaceClassString = PropertyForMetadata->GetMetaData(IMGUI_FNAME("MustImplement"));
 			const UClass* MustImplementInterfaceClass = FindClass(MustImplementInterfaceClassString);
 			if (MustImplementInterfaceClass)
 			{
@@ -2561,21 +2652,31 @@ namespace FImGui
 #endif
 		}
 
-		bModified = ClassPicker->Draw(Context.TickContext, "##Class", CurrentAsset, bIsEditInlineObjectProperty ? EImGuiClassPickerFlags::DisableIcons : EImGuiClassPickerFlags::None);
+		bool bShowIcons = !bIsEditInlineObjectProperty;
+		if (const FMapProperty* OwnerMapProperty = Context.Property->GetOwner<FMapProperty>())
+		{
+			if (OwnerMapProperty->KeyProp == Context.Property)
+			{
+				bShowIcons = false;
+			}
+		}
+		bModified = ClassPicker->Draw(Context.TickContext, "##Class", CurrentAsset, !bShowIcons ? EImGuiClassPickerFlags::DisableIcons : EImGuiClassPickerFlags::None);
 		if (bModified)
 		{
 			if (ClassProperty)
 			{
-				ClassProperty->SetObjectPropertyValue_InContainer(Context.PropertyContainer, CurrentAsset.LoadSynchronous(), ArrayIndex);
+				TObjectPtr<UObject> NewValue = CurrentAsset.LoadSynchronous();
+				bModified = TrySetPropertyValue(ClassProperty, Context.PropertyContainer, ArrayIndex, NewValue, Context.OwnerPropertyContainer);
 			}
 			else if (SoftClassProperty)
 			{
-				SoftClassProperty->SetPropertyValue_InContainer(Context.PropertyContainer, CurrentAsset, ArrayIndex);
+				bModified = TrySetPropertyValue(SoftClassProperty, Context.PropertyContainer, ArrayIndex, CurrentAsset, Context.OwnerPropertyContainer);
+
 			}
 			else if (bIsSoftClassPathProperty)
 			{
-				FSoftObjectPath SoftObjectPath = CurrentAsset.ToSoftObjectPath();
-				Context.Property->SetSingleValue_InContainer(Context.PropertyContainer, &SoftObjectPath, ArrayIndex);
+				FSoftClassPath NewValue = CurrentAsset.ToSoftObjectPath().ToString();
+				bModified = TrySetPropertyValueVoidPtr(Context.Property, Context.PropertyContainer, ArrayIndex, &NewValue, Context.OwnerPropertyContainer);
 			}
 			else if (bIsEditInlineObjectProperty)
 			{
@@ -2583,8 +2684,8 @@ namespace FImGui
 				const UClass* Class = Cast<UClass>(CurrentAsset.LoadSynchronous());
 				if (Class)
 				{
-					UObject* NewUObject = NewObject<UObject>(Context.Object, Class);
-					ObjectProperty->SetObjectPropertyValue_InContainer(Context.PropertyContainer, NewUObject, ArrayIndex);
+					TObjectPtr<UObject> NewValue = NewObject<UObject>(Context.Object, Class);
+					bModified = TrySetPropertyValue(ObjectProperty, Context.PropertyContainer, ArrayIndex, NewValue, Context.OwnerPropertyContainer);
 				}
 			}
 		}

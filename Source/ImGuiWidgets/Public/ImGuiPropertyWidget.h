@@ -88,6 +88,7 @@ namespace FImGui
 				Property->IsA(FWeakObjectProperty::StaticClass()) ||
 				IsSoftObjectPathProperty(Property);
 	}
+	IMGUIWIDGETS_API const void* GetPropertyDefaultValue(TNonNullPtr<const FProperty> Property);
 	FORCEINLINE bool IsPropertyIdentical(TNonNullPtr<const FProperty> Property, void* PropertyContainer, const void* PropertyContainer_CDO, int32 ArrayIndex)
 	{
 		if (PropertyContainer && PropertyContainer_CDO)
