@@ -12,11 +12,8 @@ struct FSlateColor;
 struct FImGuiTickContext;
 struct FImGuiPropertyWidget;
 
-namespace FImGui
+namespace ImGuiPropertyUtils
 {
-	constexpr float PropertyWidget_DefaultRowHeight = 27.f;
-	constexpr float PropertyWidget_AssetPropertyRowHeight = 64.f;
-
 	FORCEINLINE bool IsStaticArrayProperty(TNonNullPtr<const FProperty> Property)
 	{
 		return Property->ArrayDim != 1;
@@ -192,11 +189,17 @@ namespace FImGui
 			Property->ClearValue_InContainer(PropertyContainer, FMath::Max(0, ArrayIndex));
 		}
 	}
-	IMGUIWIDGETS_API float PropertyWidget_GetDesiredRowHeight(TNonNullPtr<const FProperty> Property);
 
 	IMGUIWIDGETS_API bool DoesPropertySupportComboWidget(const FProperty* Property);
-	IMGUIWIDGETS_API bool PropertyComboWidget(FImGuiTickContext* Context, UObject* Object, const FProperty* Property, void* PropertyContainer, int32 ArrayIndex = 0);
 }
+
+namespace ImGuiPropertyWidget
+{
+	constexpr float DefaultRowHeight = 27.f;
+	constexpr float AssetPropertyRowHeight = 64.f;
+
+	IMGUIWIDGETS_API float GetDesiredRowHeight(TNonNullPtr<const FProperty> Property);
+};
 
 struct FImGuiPropertyDrawContext
 {
@@ -218,7 +221,7 @@ struct FImGuiPropertyDrawContext
 
 	// ui layout
 	int32 IndentLevel = 0;
-	float RowHeight = FImGui::PropertyWidget_DefaultRowHeight;
+	float RowHeight = ImGuiPropertyWidget::DefaultRowHeight;
 
 	FORCEINLINE void SetInnerProperty(const FProperty* InProperty, void* InContainer, const void* InContainer_CDO, void* InOwnerContainer)
 	{
@@ -228,7 +231,7 @@ struct FImGuiPropertyDrawContext
 		PropertyContainer_CDO = InContainer_CDO;
 		OwnerPropertyContainer = InOwnerContainer;
 
-		RowHeight = FImGui::PropertyWidget_GetDesiredRowHeight(InProperty);
+		RowHeight = ImGuiPropertyWidget::GetDesiredRowHeight(InProperty);
 	}
 };
 static_assert(TIsTrivial<FImGuiPropertyDrawContext>::Value);
@@ -241,22 +244,24 @@ struct FImGuiPropertyTypeCustomization
 	void  (*CustomRowFunc)(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex) = nullptr;
 };
 
-namespace FImGui
+namespace ImGuiPropertyWidget
 {
-	IMGUIWIDGETS_API void PropertyWidget_RegisterCustomPropertyTypeLayout(FName PropertyTypeName, FImGuiPropertyTypeCustomization Customization);
-	IMGUIWIDGETS_API void PropertyWidget_UnregisterCustomPropertyTypeLayout(FName PropertyTypeName);
+	IMGUIWIDGETS_API void  RegisterCustomPropertyTypeLayout(FName PropertyTypeName, FImGuiPropertyTypeCustomization Customization);
+	IMGUIWIDGETS_API void  UnregisterCustomPropertyTypeLayout(FName PropertyTypeName);
 
-	IMGUIWIDGETS_API void PropertyWidget_DrawRowIndent(const FImGuiPropertyDrawContext& Context);
-	IMGUIWIDGETS_API bool PropertyWidget_DrawResetIcon(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
-	IMGUIWIDGETS_API bool PropertyWidget_DrawContainerContextMenuWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
-	IMGUIWIDGETS_API bool PropertyWidget_DrawPropertyWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
-	IMGUIWIDGETS_API bool PropertyWidget_BeginPropertyHeaderRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
-	IMGUIWIDGETS_API void PropertyWidget_BeginPropertyWidgetRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
+	IMGUIWIDGETS_API bool  BeginPropertyHeaderRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
+	IMGUIWIDGETS_API void  BeginPropertyWidgetRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
+	IMGUIWIDGETS_API void  DrawRowIndent(const FImGuiPropertyDrawContext& Context);
+	IMGUIWIDGETS_API bool  DrawPropertyWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
+	IMGUIWIDGETS_API bool  DrawContainerContextMenuWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
+	IMGUIWIDGETS_API bool  DrawResetIcon(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
 
-	IMGUIWIDGETS_API bool PropertyWidget_DrawCollapsingHeaderRow(const FImGuiPropertyDrawContext& Context, const char* Label, const FSlateColor& RowColor, const FSlateColor& RowColorHovered, uint32 TextColor = 0xFFFFFFFF);
-	IMGUIWIDGETS_API void PropertyWidget_DrawRow(FImGuiPropertyDrawContext Context, int32 ArrayIndex);
-	IMGUIWIDGETS_API bool PropertyWidget_DrawPropertyHeaderRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
-	IMGUIWIDGETS_API void PropertyWidget_DrawPropertyWidgetRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex = INDEX_NONE);
+	IMGUIWIDGETS_API bool  DrawCollapsingHeaderRow(const FImGuiPropertyDrawContext& Context, const char* Label, const FSlateColor& RowColor, const FSlateColor& RowColorHovered, uint32 TextColor = 0xFFFFFFFF);
+	IMGUIWIDGETS_API void  DrawRow(FImGuiPropertyDrawContext Context, int32 ArrayIndex);
+	IMGUIWIDGETS_API bool  DrawPropertyHeaderRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
+	IMGUIWIDGETS_API void  DrawPropertyWidgetRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex = INDEX_NONE);
+
+	IMGUIWIDGETS_API bool  ComboWidget(FImGuiTickContext* Context, UObject* Object, const FProperty* Property, void* PropertyContainer, int32 ArrayIndex = 0);
 }
 
 struct FImGuiPropertyWidget
