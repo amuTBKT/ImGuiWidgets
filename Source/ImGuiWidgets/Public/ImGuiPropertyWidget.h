@@ -15,6 +15,11 @@ struct FImGuiPropertyWidget;
 
 namespace ImGuiPropertyUtils
 {
+	FORCEINLINE bool IsPropertyEditable(TNonNullPtr<const FProperty> Property)
+	{
+		// TODO: handle EditCondition + EditCondtionHides meta
+		return !Property->HasAnyPropertyFlags(CPF_EditConst);
+	}
 	FORCEINLINE bool IsStaticArrayProperty(TNonNullPtr<const FProperty> Property)
 	{
 		return Property->ArrayDim != 1;

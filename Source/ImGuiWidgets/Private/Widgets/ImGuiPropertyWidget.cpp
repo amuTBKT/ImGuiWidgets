@@ -22,6 +22,32 @@ namespace ImGuiPropertyWidgetUtils
 {
 	using namespace ImGuiPropertyUtils;
 
+	struct FPropertyScope
+	{
+		FPropertyScope(TNonNullPtr<const FProperty> InProperty)
+		{
+			ImGui::PushID(GetTypeHash(InProperty.Get()));
+
+			if (!IsPropertyEditable(InProperty))
+			{
+				ImGui::BeginDisabled(true);
+				bRevertDisabledState = true;
+			}
+		}
+
+		~FPropertyScope()
+		{
+			if (bRevertDisabledState)
+			{
+				ImGui::EndDisabled();
+			}
+
+			ImGui::PopID();
+		}
+
+		bool bRevertDisabledState = false;
+	};
+
 	void ShowError(const FText& ErrorText)
 	{
 		if (!FSlateApplication::IsInitialized())
@@ -559,11 +585,14 @@ namespace ImGuiPropertyWidgetUtils
 
 		// TODO: add clipping rect and ensure Add/Clear icons are visible at all times
 
+		bool bShowIcons = true;
 		int32 ElementCount = 0;
 		if (const FScriptArrayHelper* ArrayHelper = ContainerHelper.TryGet<FScriptArrayHelper>())
 		{
 			ElementCount = ArrayHelper->Num();
 			FImGui::TextBlockf(ElementCount > 0 ? "%i Array elements" : "%i Array element", ElementCount);
+
+			bShowIcons = !Context.Property->HasAnyPropertyFlags(CPF_EditFixedSize);
 		}
 		else if (const FScriptSetHelper* SetHelper = ContainerHelper.TryGet<FScriptSetHelper>())
 		{
@@ -574,6 +603,11 @@ namespace ImGuiPropertyWidgetUtils
 		{
 			ElementCount = MapHelper->Num();
 			FImGui::TextBlockf(ElementCount > 0 ? "%i Map elements" : "%i Map element", ElementCount);
+		}
+
+		if (!bShowIcons)
+		{
+			return false;
 		}
 
 		ImGui::SameLine();
@@ -802,6 +836,8 @@ namespace ImGuiPropertyWidgetUtils
 
 			bool bShowChildProperties = false;
 			{
+				FImGuiScopedRevertDisabledState RevertDisabledState{};
+
 				if (PropertyCustomization && PropertyCustomization->CustomHeaderContentFunc)
 				{
 					bShowChildProperties = PropertyCustomization->CustomHeaderContentFunc(ValuePropContext, ArrayIndex, true);
@@ -1005,13 +1041,17 @@ namespace ImGuiPropertyWidgetUtils
 		{
 			FImGuiPropertyTypeCustomization* PropertyCustomization = PropertyTypeCustomizations.Find(PropertyNameForCustomization);
 			bool bShowChildProperties = false;
-			if (PropertyCustomization && PropertyCustomization->CustomHeaderContentFunc)
 			{
-				bShowChildProperties = PropertyCustomization->CustomHeaderContentFunc(ValuePropContext, INDEX_NONE, true);
-			}
-			else
-			{
-				bShowChildProperties = ImGuiPropertyWidget::BeginPropertyHeaderRow(ValuePropContext, INDEX_NONE);
+				FImGuiScopedRevertDisabledState RevertDisabledState{};
+
+				if (PropertyCustomization && PropertyCustomization->CustomHeaderContentFunc)
+				{
+					bShowChildProperties = PropertyCustomization->CustomHeaderContentFunc(ValuePropContext, INDEX_NONE, true);
+				}
+				else
+				{
+					bShowChildProperties = ImGuiPropertyWidget::BeginPropertyHeaderRow(ValuePropContext, INDEX_NONE);
+				}
 			}
 
 			// NOTE: Start a new group to avoid leaking line height to subsequent columns
@@ -1079,7 +1119,11 @@ namespace ImGuiPropertyWidgetUtils
 		{
 			ImGuiPropertyWidget::BeginPropertyWidgetRow(Context, INDEX_NONE);
 
-			FImGui::TextBlock(LabelBuffer);
+			{
+				FImGuiScopedRevertDisabledState RevertDisabledState{};
+
+				FImGui::TextBlock(LabelBuffer);
+			}
 
 			ImGui::TableSetColumnIndex(1);
 			{
@@ -1734,6 +1778,8 @@ namespace ImGuiPropertyWidget
 	{
 		FImGuiTickScope TickScope{ Context.TickContext };
 
+		FImGuiScopedRevertDisabledState RevertDisabledState{};
+
 		FImGuiScopedStyleEdit Style
 		{
 			ImGuiCol_Text, TextColor
@@ -1772,7 +1818,7 @@ namespace ImGuiPropertyWidget
 
 		if (IsStaticArrayProperty(Property) && ArrayIndex == INDEX_NONE)
 		{
-			FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
+			FPropertyScope PropertyScope{ Property };
 
 			if (DrawPropertyHeaderRow(Context, ArrayIndex))
 			{
@@ -1788,7 +1834,7 @@ namespace ImGuiPropertyWidget
 		}
 		else if (const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(Property))
 		{
-			FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
+			FPropertyScope PropertyScope{ Property };
 
 			void* ArrayContainer = ArrayProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer);
 			const void* ArrayContainer_CDO = Context.PropertyContainer_CDO ? ArrayProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO) : nullptr;
@@ -1817,7 +1863,7 @@ namespace ImGuiPropertyWidget
 		}
 		else if (const FSetProperty* SetProperty = CastField<FSetProperty>(Property))
 		{
-			FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
+			FPropertyScope PropertyScope{ Property };
 
 			void* SetContainer = SetProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer);
 			const void* SetContainer_CDO = !Context.PropertyContainer_CDO ? nullptr : SetProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO);
@@ -1851,7 +1897,7 @@ namespace ImGuiPropertyWidget
 		}
 		else if (const FMapProperty* MapProperty = CastField<FMapProperty>(Property))
 		{
-			FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
+			FPropertyScope PropertyScope{ Property };
 
 			void* MapContainer = MapProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer);
 			const void* MapContainer_CDO = !Context.PropertyContainer_CDO ? nullptr : MapProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO);
@@ -1884,7 +1930,7 @@ namespace ImGuiPropertyWidget
 		}
 		else if (const FOptionalProperty* OptionalProperty = CastField<FOptionalProperty>(Property))
 		{
-			FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
+			FPropertyScope PropertyScope{ Property };
 
 			check(ArrayIndex == INDEX_NONE);
 			DrawPropertyRow_Optional(Context);
@@ -1892,7 +1938,7 @@ namespace ImGuiPropertyWidget
 		else if (const FStructProperty* StructProperty = CastField<FStructProperty>(Property);
 			StructProperty && !IsSoftObjectPathProperty(Property) && !IsSoftClassPathProperty(Property) && !bIsMapKeyProp)
 		{
-			FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
+			FPropertyScope PropertyScope{ Property };
 
 			FImGuiPropertyDrawContext SructPropContext = Context;
 			SructPropContext.RowHeight = GetDesiredRowHeight(Property);
@@ -1900,7 +1946,7 @@ namespace ImGuiPropertyWidget
 		}
 		else if (Property->IsA(FObjectPropertyBase::StaticClass()) && IsInstancedProperty(Property) && !bIsMapKeyProp)
 		{
-			FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
+			FPropertyScope PropertyScope{ Property };
 
 			FImGuiPropertyDrawContext ObjectPropContext = Context;
 			ObjectPropContext.RowHeight = GetDesiredRowHeight(Property);
@@ -1914,7 +1960,7 @@ namespace ImGuiPropertyWidget
 			}
 			else
 			{
-				FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
+				FPropertyScope PropertyScope{ Property };
 				Context.RowHeight = GetDesiredRowHeight(Property);
 				DrawPropertyWidgetRow(Context, ArrayIndex);
 			}
@@ -1959,31 +2005,35 @@ namespace ImGuiPropertyWidget
 		}
 
 		bool bShowChildProperties = false;
-		if (PropertyCustomization && PropertyCustomization->CustomHeaderContentFunc)
 		{
-			bShowChildProperties = PropertyCustomization->CustomHeaderContentFunc(Context, ArrayIndex, false);
-			// NOTE: no need for `ImGui::SameLine()` as this is the last element in this column
-		}
-		else
-		{
-			bShowChildProperties = BeginPropertyHeaderRow(Context, ArrayIndex);
+			FImGuiScopedRevertDisabledState RevertDisabledState{};
 
-			char LabelBuffer[128] = { 0 };
-			if (ArrayIndex == INDEX_NONE)
+			if (PropertyCustomization && PropertyCustomization->CustomHeaderContentFunc)
 			{
-				FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s", TCHAR_TO_UTF8(*Property->GetName()));
-			}
-			else if (const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>())
-			{
-				const bool bIsMapKeyProperty = OwnerMapProperty->KeyProp == Property;
-				FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s (%s)", bIsMapKeyProperty ? "Key" : "Value", TCHAR_TO_UTF8(*Property->GetCPPType()));
+				bShowChildProperties = PropertyCustomization->CustomHeaderContentFunc(Context, ArrayIndex, false);
+				// NOTE: no need for `ImGui::SameLine()` as this is the last element in this column
 			}
 			else
 			{
-				FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "Index [ %i ]", ArrayIndex);
-			}
+				bShowChildProperties = BeginPropertyHeaderRow(Context, ArrayIndex);
 
-			FImGui::TextBlock(LabelBuffer);
+				char LabelBuffer[128] = { 0 };
+				if (ArrayIndex == INDEX_NONE)
+				{
+					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s", TCHAR_TO_UTF8(*Property->GetName()));
+				}
+				else if (const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>())
+				{
+					const bool bIsMapKeyProperty = OwnerMapProperty->KeyProp == Property;
+					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s (%s)", bIsMapKeyProperty ? "Key" : "Value", TCHAR_TO_UTF8(*Property->GetCPPType()));
+				}
+				else
+				{
+					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "Index [ %i ]", ArrayIndex);
+				}
+
+				FImGui::TextBlock(LabelBuffer);
+			}
 		}
 
 		ImGui::TableSetColumnIndex(1);
@@ -2097,6 +2147,8 @@ namespace ImGuiPropertyWidget
 		}
 
 		{
+			FImGuiScopedRevertDisabledState RevertDisabledState{};
+
 			FImGui::TextBlock(LabelBuffer);
 		}
 
