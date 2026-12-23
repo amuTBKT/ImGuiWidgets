@@ -24,11 +24,11 @@ namespace ImGuiPropertyWidgetUtils
 
 	struct FPropertyScope
 	{
-		FPropertyScope(TNonNullPtr<const FProperty> InProperty)
+		FPropertyScope(TNonNullPtr<const FProperty> InProperty, int32 ArrayIndex)
 		{
 			ImGui::PushID(GetTypeHash(InProperty.Get()));
 
-			if (!IsPropertyEditable(InProperty))
+			if (ArrayIndex == INDEX_NONE && !IsPropertyEditable(InProperty))
 			{
 				ImGui::BeginDisabled(true);
 				bRevertDisabledState = true;
@@ -1818,7 +1818,7 @@ namespace ImGuiPropertyWidget
 
 		if (IsStaticArrayProperty(Property) && ArrayIndex == INDEX_NONE)
 		{
-			FPropertyScope PropertyScope{ Property };
+			FPropertyScope PropertyScope{ Property, INDEX_NONE };
 
 			if (DrawPropertyHeaderRow(Context, ArrayIndex))
 			{
@@ -1834,7 +1834,7 @@ namespace ImGuiPropertyWidget
 		}
 		else if (const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(Property))
 		{
-			FPropertyScope PropertyScope{ Property };
+			FPropertyScope PropertyScope{ Property, INDEX_NONE };
 
 			void* ArrayContainer = ArrayProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer);
 			const void* ArrayContainer_CDO = Context.PropertyContainer_CDO ? ArrayProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO) : nullptr;
@@ -1863,7 +1863,7 @@ namespace ImGuiPropertyWidget
 		}
 		else if (const FSetProperty* SetProperty = CastField<FSetProperty>(Property))
 		{
-			FPropertyScope PropertyScope{ Property };
+			FPropertyScope PropertyScope{ Property, INDEX_NONE };
 
 			void* SetContainer = SetProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer);
 			const void* SetContainer_CDO = !Context.PropertyContainer_CDO ? nullptr : SetProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO);
@@ -1897,7 +1897,7 @@ namespace ImGuiPropertyWidget
 		}
 		else if (const FMapProperty* MapProperty = CastField<FMapProperty>(Property))
 		{
-			FPropertyScope PropertyScope{ Property };
+			FPropertyScope PropertyScope{ Property, INDEX_NONE };
 
 			void* MapContainer = MapProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer);
 			const void* MapContainer_CDO = !Context.PropertyContainer_CDO ? nullptr : MapProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO);
@@ -1930,7 +1930,7 @@ namespace ImGuiPropertyWidget
 		}
 		else if (const FOptionalProperty* OptionalProperty = CastField<FOptionalProperty>(Property))
 		{
-			FPropertyScope PropertyScope{ Property };
+			FPropertyScope PropertyScope{ Property, INDEX_NONE };
 
 			check(ArrayIndex == INDEX_NONE);
 			DrawPropertyRow_Optional(Context);
@@ -1938,7 +1938,7 @@ namespace ImGuiPropertyWidget
 		else if (const FStructProperty* StructProperty = CastField<FStructProperty>(Property);
 			StructProperty && !IsSoftObjectPathProperty(Property) && !IsSoftClassPathProperty(Property) && !bIsMapKeyProp)
 		{
-			FPropertyScope PropertyScope{ Property };
+			FPropertyScope PropertyScope{ Property, ArrayIndex };
 
 			FImGuiPropertyDrawContext SructPropContext = Context;
 			SructPropContext.RowHeight = GetDesiredRowHeight(Property);
@@ -1946,7 +1946,7 @@ namespace ImGuiPropertyWidget
 		}
 		else if (Property->IsA(FObjectPropertyBase::StaticClass()) && IsInstancedProperty(Property) && !bIsMapKeyProp)
 		{
-			FPropertyScope PropertyScope{ Property };
+			FPropertyScope PropertyScope{ Property, ArrayIndex };
 
 			FImGuiPropertyDrawContext ObjectPropContext = Context;
 			ObjectPropContext.RowHeight = GetDesiredRowHeight(Property);
@@ -1960,7 +1960,7 @@ namespace ImGuiPropertyWidget
 			}
 			else
 			{
-				FPropertyScope PropertyScope{ Property };
+				FPropertyScope PropertyScope{ Property, ArrayIndex };
 				Context.RowHeight = GetDesiredRowHeight(Property);
 				DrawPropertyWidgetRow(Context, ArrayIndex);
 			}
