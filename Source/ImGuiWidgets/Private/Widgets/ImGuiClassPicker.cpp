@@ -806,6 +806,7 @@ bool FImGuiClassPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 		const FImGuiImageBindingParams BrowseToAssetIcon = ImGuiSubsystem->RegisterOneFrameResource(IMGUI_ICON_BRUSH("ImIcon.BrowseToAsset"), IconSize);
 		const bool bIsInvalidAsset = InSoftClassPtr.IsNull() || (!SelectedClassData || !SelectedClassData->bIsAsset);
 		ImGui::BeginDisabled(bIsInvalidAsset);
+		FImGuiScopedRevertDisabledState RevertDisabledState{ !bIsInvalidAsset };
 		if (FImGui::Button(Context, "BrowseToAsset", BrowseToAssetIcon, FImGui::GetSimpleButtonStyle()))
 		{
 			ClassPickerUtils::SyncContentBrowserToAsset(InSoftClassPtr, BaseClassPath);
