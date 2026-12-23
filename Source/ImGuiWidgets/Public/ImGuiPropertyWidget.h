@@ -7,6 +7,7 @@
 #include "UObject/Object.h"
 #include "UObject/UnrealType.h"
 #include "Containers/AnsiString.h"
+#include "UObject/PropertyOptional.h"
 
 struct FSlateColor;
 struct FImGuiTickContext;
@@ -44,9 +45,9 @@ namespace ImGuiPropertyUtils
 		const FStructProperty* StructProp = CastField<const FStructProperty>(Property);
 		return StructProp && StructProp->Struct == TBaseStructure<FSoftClassPath>::Get();
 	}
-	FORCEINLINE bool IsEditInlineProperty(TNonNullPtr<const FProperty> Property)
+	FORCEINLINE bool IsInstancedProperty(TNonNullPtr<const FProperty> Property)
 	{
-#if WITH_METADATA
+#if 0 // deprecated
 		const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>();
 		if (OwnerMapProperty && OwnerMapProperty->KeyProp == Property)
 		{
@@ -63,13 +64,38 @@ namespace ImGuiPropertyUtils
 		const FProperty* OwnerProperty = Property->GetOwner<FProperty>();
 		return OwnerProperty ? OwnerProperty->HasMetaData(EditInlineMeta) : false;
 #else
-		return false;
+		// TODO: we don't want to show inline UObject widget for map's KeyProperty
+		// probably not correct to treat it as non instanced though (can they be instanced??)
+		// this function is only used to make UI decisions atm so fine for now...
+		const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>();
+		if (OwnerMapProperty && OwnerMapProperty->KeyProp == Property)
+		{
+			return false;
+		}
+
+		if (const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(Property))
+		{
+			Property = ArrayProperty->Inner;
+		}
+		else if (const FSetProperty* SetProperty = CastField<FSetProperty>(Property))
+		{
+			Property = SetProperty->ElementProp;
+		}
+		else if (const FMapProperty* MapProperty = CastField<FMapProperty>(Property))
+		{
+			Property = MapProperty->ValueProp;
+		}
+		else if (const FOptionalProperty* OptionalProperty = CastField<FOptionalProperty>(Property))
+		{
+			Property = OptionalProperty->GetValueProperty();
+		}
+		return Property->HasAnyPropertyFlags(CPF_InstancedReference | CPF_PersistentInstance);
 #endif
 	}
 	FORCEINLINE bool IsAssetProperty(TNonNullPtr<const FProperty> Property)
 	{
 #if WITH_METADATA
-		if (IsEditInlineProperty(Property))
+		if (IsInstancedProperty(Property))
 		{
 			return false;
 		}
@@ -175,14 +201,40 @@ namespace ImGuiPropertyUtils
 		}
 		return true;
 	}
-	FORCEINLINE void ResetProperty(TNonNullPtr<const FProperty> Property, void* PropertyContainer, const void* PropertyContainer_CDO, int32 ArrayIndex)
+	FORCEINLINE void ResetProperty(TNonNullPtr<UObject> Object, TNonNullPtr<const FProperty> Property, void* PropertyContainer, const void* PropertyContainer_CDO, int32 ArrayIndex)
 	{
 		if (PropertyContainer_CDO)
 		{
-			if (IsStaticArrayProperty(Property) && ArrayIndex != INDEX_NONE)
-				Property->CopySingleValue(Property->ContainerPtrToValuePtr<void>(PropertyContainer, ArrayIndex), Property->ContainerPtrToValuePtr<void>(PropertyContainer_CDO, ArrayIndex));
+			if (IsStaticArrayProperty(Property))
+			{
+				if (ArrayIndex != INDEX_NONE)
+				{
+					void* DestValuePtr = Property->ContainerPtrToValuePtr<void>(PropertyContainer, ArrayIndex);
+					const void* SrcValuePtr = Property->ContainerPtrToValuePtr<void>(PropertyContainer_CDO, ArrayIndex);
+
+					FString ExportedText;
+					Property->ExportText_Direct(ExportedText, SrcValuePtr, nullptr, nullptr, PPF_Copy | PPF_Delimited);
+					Property->ImportText_Direct(*ExportedText, DestValuePtr, Object, PPF_Copy | PPF_Delimited | PPF_InstanceSubobjects);
+				}
+				else
+				{
+					for (int32 Index = 0; Index < Property->ArrayDim; ++Index)
+					{
+						void* DestValuePtr = Property->ContainerPtrToValuePtr<void>(PropertyContainer, Index);
+						const void* SrcValuePtr = Property->ContainerPtrToValuePtr<void>(PropertyContainer_CDO, Index);
+
+						FString ExportedText;
+						Property->ExportText_Direct(ExportedText, SrcValuePtr, nullptr, nullptr, PPF_Copy | PPF_Delimited);
+						Property->ImportText_Direct(*ExportedText, DestValuePtr, Object, PPF_Copy | PPF_Delimited | PPF_InstanceSubobjects);
+					}
+				}
+			}
 			else
-				Property->CopyCompleteValue_InContainer(PropertyContainer, PropertyContainer_CDO);
+			{
+				FString ExportedText;
+				Property->ExportText_InContainer(0, ExportedText, PropertyContainer_CDO, nullptr, nullptr, PPF_Copy | PPF_Delimited);
+				Property->ImportText_InContainer(*ExportedText, PropertyContainer, Object, PPF_Copy | PPF_Delimited | PPF_InstanceSubobjects);
+			}
 		}
 		else
 		{

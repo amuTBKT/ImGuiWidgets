@@ -11,7 +11,6 @@
 #include "PropertyPathHelpers.h"
 #include "UObject/TextProperty.h"
 #include "UObject/UObjectIterator.h"
-#include "UObject/PropertyOptional.h"
 
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/Notifications/SNotificationList.h"
@@ -85,9 +84,10 @@ namespace ImGuiPropertyWidgetUtils
 			Delete,
 			Clear,
 		};
-		static FPropertyOperation MakeMoveOperation(const FArrayProperty* Property, void* Container, int32 OldIndex, int32 NewIndex)
+		static FPropertyOperation MakeMoveOperation(UObject* Object, const FArrayProperty* Property, void* Container, int32 OldIndex, int32 NewIndex)
 		{
 			FPropertyOperation Result{};
+			Result.OuterObject = Object;
 			Result.Property = Property;
 			Result.Container = Container;
 			Result.OperationType = EOperationType::Move;
@@ -95,36 +95,40 @@ namespace ImGuiPropertyWidgetUtils
 			Result.IndexB = NewIndex;
 			return Result;
 		}
-		static FPropertyOperation MakeDuplicateOperation(const FArrayProperty* Property, void* Container, int32 Index)
+		static FPropertyOperation MakeDuplicateOperation(UObject* Object, const FArrayProperty* Property, void* Container, int32 Index)
 		{
 			FPropertyOperation Result{};
+			Result.OuterObject = Object;
 			Result.Property = Property;
 			Result.Container = Container;
 			Result.IndexA = Index;
 			Result.OperationType = EOperationType::Duplicate;
 			return Result;
 		}
-		static FPropertyOperation MakeInsertOperation(const FProperty* Property, void* Container, int32 Index)
+		static FPropertyOperation MakeInsertOperation(UObject* Object, const FProperty* Property, void* Container, int32 Index)
 		{
 			FPropertyOperation Result{};
+			Result.OuterObject = Object;
 			Result.Property = Property;
 			Result.Container = Container;
 			Result.IndexA = Index;
 			Result.OperationType = EOperationType::Insert;
 			return Result;
 		}
-		static FPropertyOperation MakeDeleteOperation(const FProperty* Property, void* Container, int32 Index)
+		static FPropertyOperation MakeDeleteOperation(UObject* Object, const FProperty* Property, void* Container, int32 Index)
 		{
 			FPropertyOperation Result{};
+			Result.OuterObject = Object;
 			Result.Property = Property;
 			Result.Container = Container;
 			Result.OperationType = EOperationType::Delete;
 			Result.IndexA = Index;
 			return Result;
 		}
-		static FPropertyOperation MakeClearOperation(const FProperty* Property, void* Container)
+		static FPropertyOperation MakeClearOperation(UObject* Object, const FProperty* Property, void* Container)
 		{
 			FPropertyOperation Result{};
+			Result.OuterObject = Object;
 			Result.Property = Property;
 			Result.Container = Container;
 			Result.OperationType = EOperationType::Clear;
@@ -164,7 +168,10 @@ namespace ImGuiPropertyWidgetUtils
 			case EOperationType::Duplicate:
 			{
 				ArrayHelper.InsertValues(IndexA);
-				ArrayProperty->Inner->CopySingleValue(ArrayHelper.GetElementPtr(IndexA), ArrayHelper.GetElementPtr(IndexA + 1));
+
+				FString ExportedText;
+				ArrayProperty->Inner->ExportText_InContainer(0, ExportedText, ArrayHelper.GetElementPtr(IndexA + 1), nullptr, nullptr, PPF_Copy | PPF_Delimited);
+				ArrayProperty->Inner->ImportText_InContainer(*ExportedText, ArrayHelper.GetElementPtr(IndexA), OuterObject, PPF_Copy | PPF_Delimited | PPF_InstanceSubobjects);
 			}break;
 			case EOperationType::Delete:
 			{
@@ -191,7 +198,7 @@ namespace ImGuiPropertyWidgetUtils
 				}
 				else
 				{
-					SetHelper.AddElement(GetPropertyDefaultValue(SetHelper.ElementProp));
+					SetHelper.AddElement(DefaultElementValue);
 				}
 			}break;
 			case EOperationType::Clear:
@@ -268,6 +275,7 @@ namespace ImGuiPropertyWidgetUtils
 			}
 		}
 
+		UObject* OuterObject = nullptr;
 		const FProperty* Property = nullptr;
 		void* Container = nullptr;
 		EOperationType OperationType;
@@ -289,42 +297,42 @@ namespace ImGuiPropertyWidgetUtils
 	static TArray<FPendingPropertyResetOperation> PendingPropertyResetOperations;
 	static TMap<FName, FImGuiPropertyTypeCustomization> PropertyTypeCustomizations;
 
-	FORCEINLINE void QueueMoveOperation(const FArrayProperty* Property, void* Container, int32 OldIndex, int32 NewIndex)
+	FORCEINLINE void QueueMoveOperation(UObject* Object, const FArrayProperty* Property, void* Container, int32 OldIndex, int32 NewIndex)
 	{
 		if (ensureAlways(OldIndex != INDEX_NONE && NewIndex != INDEX_NONE))
 		{
-			PendingOperations.Add(FPropertyOperation::MakeMoveOperation(Property, Container, OldIndex, NewIndex));
+			PendingOperations.Add(FPropertyOperation::MakeMoveOperation(Object, Property, Container, OldIndex, NewIndex));
 		}
 	}
-	FORCEINLINE void QueueDuplicateOperation(const FArrayProperty* Property, void* Container, int32 Index)
+	FORCEINLINE void QueueDuplicateOperation(UObject* Object, const FArrayProperty* Property, void* Container, int32 Index)
 	{
 		if (ensureAlways(Index != INDEX_NONE))
 		{
-			PendingOperations.Add(FPropertyOperation::MakeDuplicateOperation(Property, Container, Index));
+			PendingOperations.Add(FPropertyOperation::MakeDuplicateOperation(Object, Property, Container, Index));
 		}
 	}
-	FORCEINLINE void QueueInsertOperation(const FProperty* Property, void* Container, int32 Index)
+	FORCEINLINE void QueueInsertOperation(UObject* Object, const FProperty* Property, void* Container, int32 Index)
 	{
 		if (ensureAlways(Index != INDEX_NONE))
 		{
-			PendingOperations.Add(FPropertyOperation::MakeInsertOperation(Property, Container, Index));
+			PendingOperations.Add(FPropertyOperation::MakeInsertOperation(Object, Property, Container, Index));
 		}
 	}
-	FORCEINLINE void QueueDeleteOperation(const FProperty* Property, void* Container, int32 Index)
+	FORCEINLINE void QueueDeleteOperation(UObject* Object, const FProperty* Property, void* Container, int32 Index)
 	{
 		if (ensureAlways(Index != INDEX_NONE))
 		{
-			PendingOperations.Add(FPropertyOperation::MakeDeleteOperation(Property, Container, Index));
+			PendingOperations.Add(FPropertyOperation::MakeDeleteOperation(Object, Property, Container, Index));
 		}
 	}
-	FORCEINLINE void QueueClearOperation(const FProperty* Property, void* Container)
+	FORCEINLINE void QueueClearOperation(UObject* Object, const FProperty* Property, void* Container)
 	{
-		PendingOperations.Add(FPropertyOperation::MakeClearOperation(Property, Container));
+		PendingOperations.Add(FPropertyOperation::MakeClearOperation(Object, Property, Container));
 	}
-	FORCEINLINE void QueuePropertyResetOperation(UObject* OuterObject, const FProperty* Property, void* Container, const void* Container_CDO, int32 ArrayIndex)
+	FORCEINLINE void QueuePropertyResetOperation(UObject* Object, const FProperty* Property, void* Container, const void* Container_CDO, int32 ArrayIndex)
 	{
-		check(OuterObject && Property && Container);
-		PendingPropertyResetOperations.Emplace(OuterObject, Property, Container, Container_CDO, ArrayIndex);
+		check(Object && Property && Container);
+		PendingPropertyResetOperations.Emplace(Object, Property, Container, Container_CDO, ArrayIndex);
 	}
 
 	void FlushPendingOperations()
@@ -337,7 +345,7 @@ namespace ImGuiPropertyWidgetUtils
 
 		for (const auto& Operation : PendingPropertyResetOperations)
 		{
-			ResetProperty(Operation.Property, Operation.PropertyContainer, Operation.PropertyContainer_CDO, Operation.ArrayIndex);
+			ResetProperty(Operation.OuterObject, Operation.Property, Operation.PropertyContainer, Operation.PropertyContainer_CDO, Operation.ArrayIndex);
 
 			// clear map value property if using the same row
 			if (const FMapProperty* OwnerMapProperty = Operation.Property->GetOwner<FMapProperty>())
@@ -345,7 +353,7 @@ namespace ImGuiPropertyWidgetUtils
 				if (OwnerMapProperty->KeyProp == Operation.Property)
 				{
 					const bool bResetValueProperty = !OwnerMapProperty->KeyProp->IsA(FStructProperty::StaticClass()) || IsSoftClassPathProperty(OwnerMapProperty->KeyProp);
-					ResetProperty(OwnerMapProperty->ValueProp, Operation.PropertyContainer, Operation.PropertyContainer_CDO, Operation.ArrayIndex);
+					ResetProperty(Operation.OuterObject, OwnerMapProperty->ValueProp, Operation.PropertyContainer, Operation.PropertyContainer_CDO, Operation.ArrayIndex);
 				}
 			}
 		}
@@ -536,7 +544,7 @@ namespace ImGuiPropertyWidgetUtils
 		if (Result.bIsDragDropAccepted)
 		{
 			check(Context.OwnerPropertyContainer);
-			QueueMoveOperation(ArrayProperty, Context.OwnerPropertyContainer, Result.SourceElementIndex, ArrayIndex);
+			QueueMoveOperation(Context.Object, ArrayProperty, Context.OwnerPropertyContainer, Result.SourceElementIndex, ArrayIndex);
 
 			return true;
 		}
@@ -579,7 +587,7 @@ namespace ImGuiPropertyWidgetUtils
 		bool bAddElementRequested = FImGui::Button(Context.TickContext, "AddElement", AddElementIcon, FImGui::GetSimpleButtonStyle(), ImVec4(1.f, 1.f, 1.f, 1.f));
 		if (bAddElementRequested)
 		{
-			QueueInsertOperation(Context.Property, Context.Property->ContainerPtrToValuePtr<void>(Context.PropertyContainer), ElementCount);
+			QueueInsertOperation(Context.Object, Context.Property, Context.Property->ContainerPtrToValuePtr<void>(Context.PropertyContainer), ElementCount);
 		}
 
 		FImGui::SameLine();
@@ -587,7 +595,7 @@ namespace ImGuiPropertyWidgetUtils
 		bool bClearContainerRequested = FImGui::Button(Context.TickContext, "Clear", ClearIcon, FImGui::GetSimpleButtonStyle(), ImVec4(1.f, 1.f, 1.f, 1.f));
 		if (bClearContainerRequested)
 		{
-			QueueClearOperation(Context.Property, Context.Property->ContainerPtrToValuePtr<void>(Context.PropertyContainer));
+			QueueClearOperation(Context.Object, Context.Property, Context.Property->ContainerPtrToValuePtr<void>(Context.PropertyContainer));
 		}
 
 		return bAddElementRequested || bClearContainerRequested;
@@ -721,7 +729,7 @@ namespace ImGuiPropertyWidgetUtils
 
 		FStructProperty* KeyStructProperty = (IsAssetProperty(MapProperty->KeyProp) || IsSoftClassPathProperty(MapProperty->KeyProp)) ? nullptr : CastField<FStructProperty>(MapProperty->KeyProp);
 		FStructProperty* ValueStructProperty = (IsAssetProperty(MapProperty->ValueProp) || IsSoftClassPathProperty(MapProperty->ValueProp)) ? nullptr : CastField<FStructProperty>(MapProperty->ValueProp);
-		FObjectPropertyBase* ValueObjectProperty = IsEditInlineProperty(MapProperty) ? CastField<FObjectPropertyBase>(MapProperty->ValueProp) : nullptr;
+		FObjectPropertyBase* ValueObjectProperty = IsInstancedProperty(MapProperty) ? CastField<FObjectPropertyBase>(MapProperty->ValueProp) : nullptr;
 		if (KeyStructProperty)
 		{
 			//	> Collapsing Header: Element %i
@@ -960,7 +968,7 @@ namespace ImGuiPropertyWidgetUtils
 
 		const FProperty* ValueProperty = OptionalProperty->GetValueProperty();
 		const FStructProperty* ValueStructProperty = (IsAssetProperty(ValueProperty) || IsSoftClassPathProperty(ValueProperty)) ? nullptr : CastField<FStructProperty>(ValueProperty);
-		const FObjectProperty* ValueObjectProperty = IsEditInlineProperty(OptionalProperty) ? CastField<FObjectProperty>(ValueProperty) : nullptr;
+		const FObjectProperty* ValueObjectProperty = IsInstancedProperty(OptionalProperty) ? CastField<FObjectProperty>(ValueProperty) : nullptr;
 		const bool bIsValueSet = OptionalProperty->IsSet(OptionalContainer);
 
 		Context.RowHeight = ImGuiPropertyWidget::GetDesiredRowHeight(ValueProperty);
@@ -1580,7 +1588,7 @@ namespace ImGuiPropertyWidget
 				auto ClearIcon = UImGuiSubsystem::Get()->RegisterOneFrameResource(IMGUI_ICON_BRUSH("ImIcon.Cross"), 16.f);
 				if (FImGui::Button(Context.TickContext, "Clear", ClearIcon, FImGui::GetSimpleButtonStyle(), ImVec4(1.f, 1.f, 1.f, 1.f)))
 				{
-					ImGuiPropertyWidgetUtils::QueueClearOperation(OptionalProperty, Context.OwnerPropertyContainer);
+					ImGuiPropertyWidgetUtils::QueueClearOperation(Context.Object, OptionalProperty, Context.OwnerPropertyContainer);
 					return true;
 				}
 			}
@@ -1590,7 +1598,7 @@ namespace ImGuiPropertyWidget
 				FImGui::OffsetCursorY(1.f);
 				if (FImGui::Button(Context.TickContext, "Set To Value", FImGui::GetSecondaryButtonStyle(), ImVec4(4.f, 1.f, 4.f, 1.f)))
 				{
-					ImGuiPropertyWidgetUtils::QueueInsertOperation(OptionalProperty, Context.OwnerPropertyContainer, 0);
+					ImGuiPropertyWidgetUtils::QueueInsertOperation(Context.Object, OptionalProperty, Context.OwnerPropertyContainer, 0);
 					return true;
 				}
 			}
@@ -1648,15 +1656,15 @@ namespace ImGuiPropertyWidget
 
 		if (bInsert)
 		{
-			ImGuiPropertyWidgetUtils::QueueInsertOperation(ArrayProperty, Context.OwnerPropertyContainer, ArrayIndex);
+			ImGuiPropertyWidgetUtils::QueueInsertOperation(Context.Object, ArrayProperty, Context.OwnerPropertyContainer, ArrayIndex);
 		}
 		if (bDelete)
 		{
-			ImGuiPropertyWidgetUtils::QueueDeleteOperation(OwnerProperty, Context.OwnerPropertyContainer, ArrayIndex);
+			ImGuiPropertyWidgetUtils::QueueDeleteOperation(Context.Object, OwnerProperty, Context.OwnerPropertyContainer, ArrayIndex);
 		}
 		if (bDuplicate)
 		{
-			ImGuiPropertyWidgetUtils::QueueDuplicateOperation(ArrayProperty, Context.OwnerPropertyContainer, ArrayIndex);
+			ImGuiPropertyWidgetUtils::QueueDuplicateOperation(Context.Object, ArrayProperty, Context.OwnerPropertyContainer, ArrayIndex);
 		}
 
 		return bInsert || bDuplicate || bDelete;
@@ -1890,7 +1898,7 @@ namespace ImGuiPropertyWidget
 			SructPropContext.RowHeight = GetDesiredRowHeight(Property);
 			DrawStructProperty(SructPropContext, ArrayIndex);
 		}
-		else if (Property->IsA(FObjectPropertyBase::StaticClass()) && IsEditInlineProperty(Property) && !bIsMapKeyProp)
+		else if (Property->IsA(FObjectPropertyBase::StaticClass()) && IsInstancedProperty(Property) && !bIsMapKeyProp)
 		{
 			FImGuiNamedScope PropertyScope{ GetTypeHash(Property) };
 
@@ -1928,13 +1936,13 @@ namespace ImGuiPropertyWidget
 				if (ArrayIndex != INDEX_NONE)
 				{
 					StructProperty = CastField<FStructProperty>(Property);
-					ObjectProperty = IsEditInlineProperty(Property) ? CastField<FObjectPropertyBase>(Property) : nullptr;
+					ObjectProperty = IsInstancedProperty(Property) ? CastField<FObjectPropertyBase>(Property) : nullptr;
 				}
 			}
 			else
 			{
 				StructProperty = CastField<FStructProperty>(Property);
-				ObjectProperty = IsEditInlineProperty(Property) ? CastField<FObjectPropertyBase>(Property) : nullptr;
+				ObjectProperty = IsInstancedProperty(Property) ? CastField<FObjectPropertyBase>(Property) : nullptr;
 			}
 
 			FName PropertyNameForCustomization = NAME_None;
@@ -2563,7 +2571,7 @@ namespace ImGuiPropertyWidget
 		const FClassProperty* ClassProperty = CastField<FClassProperty>(Context.Property);
 		const FSoftClassProperty* SoftClassProperty = CastField<FSoftClassProperty>(Context.Property);
 		const bool bIsSoftClassPathProperty = IsSoftClassPathProperty(Context.Property);
-		const bool bIsEditInlineObjectProperty = ObjectProperty && IsEditInlineProperty(Context.Property);
+		const bool bIsInstancedObjectProperty = ObjectProperty && IsInstancedProperty(Context.Property);
 		if (ClassProperty)
 		{
 			CurrentAsset = Cast<UClass>(*ClassProperty->GetPropertyValuePtr_InContainer(Context.PropertyContainer, ArrayIndex));
@@ -2582,7 +2590,7 @@ namespace ImGuiPropertyWidget
 			Context.Property->GetSingleValue_InContainer(Context.PropertyContainer, &SoftClassPath, ArrayIndex);
 			CurrentAsset = SoftClassPath;
 		}
-		else if (bIsEditInlineObjectProperty)
+		else if (bIsInstancedObjectProperty)
 		{
 			AssetClass = ObjectProperty->PropertyClass.Get();
 			TObjectPtr<UObject> CurrentObject = *ObjectProperty->GetPropertyValuePtr_InContainer(Context.PropertyContainer, ArrayIndex);
@@ -2658,13 +2666,13 @@ namespace ImGuiPropertyWidget
 #endif
 
 			// disable abstract class as we won't be able to create UObjects using them
-			if (bIsEditInlineObjectProperty)
+			if (bIsInstancedObjectProperty)
 			{
 				ClassPicker->EnableFilter(FImGuiDisallowAbstractClassFilter());
 			}
 		}
 
-		bool bShowIcons = !bIsEditInlineObjectProperty;
+		bool bShowIcons = !bIsInstancedObjectProperty;
 		if (const FMapProperty* OwnerMapProperty = Context.Property->GetOwner<FMapProperty>())
 		{
 			if (OwnerMapProperty->KeyProp == Context.Property)
@@ -2690,7 +2698,7 @@ namespace ImGuiPropertyWidget
 				FSoftClassPath NewValue = CurrentAsset.ToSoftObjectPath().ToString();
 				bModified = TrySetPropertyValueVoidPtr(Context.Property, Context.PropertyContainer, ArrayIndex, &NewValue, Context.OwnerPropertyContainer);
 			}
-			else if (bIsEditInlineObjectProperty)
+			else if (bIsInstancedObjectProperty)
 			{
 				// TODO: not sure if this is the best way to handle this
 				const UClass* Class = Cast<UClass>(CurrentAsset.LoadSynchronous());
