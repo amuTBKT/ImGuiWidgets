@@ -663,19 +663,6 @@ namespace ImGuiPropertyWidgetUtils
 		}
 	}
 
-	FORCEINLINE static void DrawStructPropertyInner(FImGuiPropertyDrawContext Context, int32 ArrayIndex)
-	{
-		const FStructProperty* StructProperty = CastFieldChecked<FStructProperty>(Context.Property);
-		void* StructContainer = StructProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer, IsStaticArrayProperty(StructProperty) ? ArrayIndex : 0);
-		const void* StructContainer_CDO = !Context.PropertyContainer_CDO ? nullptr : StructProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO, IsStaticArrayProperty(StructProperty) ? ArrayIndex : 0);
-		for (TFieldIterator<FProperty> It(StructProperty->Struct); It; ++It)
-		{
-			FImGuiPropertyDrawContext MemberPropContext = Context;
-			MemberPropContext.SetInnerProperty(*It, StructContainer, StructContainer_CDO, Context.PropertyContainer);
-			ImGuiPropertyWidget::DrawRow(MemberPropContext, INDEX_NONE);
-		}
-	}
-
 	FORCEINLINE static void DrawStructProperty(FImGuiPropertyDrawContext Context, int32 ArrayIndex)
 	{
 		const FStructProperty* StructProperty = CastFieldChecked<FStructProperty>(Context.Property);
@@ -687,32 +674,7 @@ namespace ImGuiPropertyWidgetUtils
 		}
 		else if (ImGuiPropertyWidget::DrawPropertyHeaderRow(Context, ArrayIndex))
 		{
-			DrawStructPropertyInner(Context, ArrayIndex);
-		}
-	}
-
-	FORCEINLINE static void DrawObjectPropertyInner(FImGuiPropertyDrawContext Context, int32 ArrayIndex)
-	{
-		const FObjectPropertyBase* ObjectProperty = CastFieldChecked<FObjectPropertyBase>(Context.Property);
-		UObject* Object = ObjectProperty->GetObjectPropertyValue_InContainer(Context.PropertyContainer, IsStaticArrayProperty(ObjectProperty) ? ArrayIndex : 0);
-		if (!ensure(Object))
-		{
-			return;
-		}
-
-		const UClass* Class = Object->GetClass();
-
-		const UObject* Object_CDO = !Context.PropertyContainer_CDO ? nullptr : ObjectProperty->GetObjectPropertyValue_InContainer(Context.PropertyContainer_CDO, IsStaticArrayProperty(ObjectProperty) ? ArrayIndex : 0);
-		if (!Object_CDO)
-		{
-			Object_CDO = Class->GetDefaultObject();
-		}
-
-		for (TFieldIterator<FProperty> It(Class); It; ++It)
-		{
-			FImGuiPropertyDrawContext MemberPropContext = Context;
-			MemberPropContext.SetInnerProperty(*It, Object, Object_CDO, nullptr);
-			ImGuiPropertyWidget::DrawRow(MemberPropContext, INDEX_NONE);
+			ImGuiPropertyWidget::DrawStructPropertyInner(Context, ArrayIndex);
 		}
 	}
 
@@ -735,7 +697,7 @@ namespace ImGuiPropertyWidgetUtils
 		}
 		else if (ImGuiPropertyWidget::DrawPropertyHeaderRow(Context, ArrayIndex))
 		{
-			DrawObjectPropertyInner(Context, ArrayIndex);
+			ImGuiPropertyWidget::DrawObjectPropertyInner(Context, ArrayIndex);
 		}
 	}
 
@@ -875,7 +837,8 @@ namespace ImGuiPropertyWidgetUtils
 				{
 					if (PropertyCustomization && PropertyCustomization->CustomValueContentFunc)
 					{
-						PropertyCustomization->CustomValueContentFunc(ValuePropContext, ArrayIndex);
+						const float AvailableContentWidth = ImGui::GetColumnWidth() - ImGuiPropertyWidget::ContainerContextMenuWidgetWidth;
+						PropertyCustomization->CustomValueContentFunc(ValuePropContext, ArrayIndex, AvailableContentWidth);
 					}
 					else
 					{
@@ -898,7 +861,8 @@ namespace ImGuiPropertyWidgetUtils
 				{
 					if (PropertyCustomization && PropertyCustomization->CustomValueContentFunc)
 					{
-						PropertyCustomization->CustomValueContentFunc(ValuePropContext, ArrayIndex);
+						const float AvailableContentWidth = ImGui::GetColumnWidth() - ImGuiPropertyWidget::ContainerContextMenuWidgetWidth;
+						PropertyCustomization->CustomValueContentFunc(ValuePropContext, ArrayIndex, AvailableContentWidth);
 					}
 					else
 					{
@@ -928,9 +892,9 @@ namespace ImGuiPropertyWidgetUtils
 			if (bShowChildProperties)
 			{
 				if (ValueStructProperty)
-					DrawStructPropertyInner(ValuePropContext, ArrayIndex);
+					ImGuiPropertyWidget::DrawStructPropertyInner(ValuePropContext, ArrayIndex);
 				else
-					DrawObjectPropertyInner(ValuePropContext, ArrayIndex);
+					ImGuiPropertyWidget::DrawObjectPropertyInner(ValuePropContext, ArrayIndex);
 			}
 		}
 		else
@@ -1067,7 +1031,8 @@ namespace ImGuiPropertyWidgetUtils
 
 				if (PropertyCustomization && PropertyCustomization->CustomValueContentFunc)
 				{
-					PropertyCustomization->CustomValueContentFunc(ValuePropContext, INDEX_NONE);
+					const float AvailableContentWidth = ImGui::GetColumnWidth() - ImGuiPropertyWidget::ContainerContextMenuWidgetWidth_Optional;
+					PropertyCustomization->CustomValueContentFunc(ValuePropContext, INDEX_NONE, AvailableContentWidth);
 				}
 				else if (ValueStructProperty)
 				{
@@ -1110,9 +1075,9 @@ namespace ImGuiPropertyWidgetUtils
 			if (bShowChildProperties)
 			{
 				if (ValueStructProperty)
-					DrawStructPropertyInner(ValuePropContext, INDEX_NONE);
+					ImGuiPropertyWidget::DrawStructPropertyInner(ValuePropContext, INDEX_NONE);
 				else
-					DrawObjectPropertyInner(ValuePropContext, INDEX_NONE);
+					ImGuiPropertyWidget::DrawObjectPropertyInner(ValuePropContext, INDEX_NONE);
 			}
 		}
 		else
@@ -2070,7 +2035,8 @@ namespace ImGuiPropertyWidget
 			{
 				if (PropertyCustomization && PropertyCustomization->CustomValueContentFunc)
 				{
-					PropertyCustomization->CustomValueContentFunc(Context, ArrayIndex);
+					const float AvailableContentWidth = ImGui::GetColumnWidth() - GetContainerContextMenuWidgetWidth(Context.Property);
+					PropertyCustomization->CustomValueContentFunc(Context, ArrayIndex, AvailableContentWidth);
 				}
 				else
 				{
@@ -2468,7 +2434,10 @@ namespace ImGuiPropertyWidget
 		}
 #endif
 
-		ImGui::SetNextItemWidth(128);
+		if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
+		{
+			ImGui::SetNextItemWidth(128.f);
+		}
 		ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding, 2.f);
 		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.f);
 		ImGui::PushStyleColor(ImGuiCol_Text, 0xffffffff);

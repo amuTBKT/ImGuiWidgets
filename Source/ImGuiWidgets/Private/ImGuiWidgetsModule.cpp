@@ -10,6 +10,8 @@
 #include "Styling/SlateStyleMacros.h"
 #include "Styling/SlateStyleRegistry.h"
 
+#include "Widgets/ImGuiMathPropertyCustomization.h"
+
 class FImGuiStyleSet final : public FSlateStyleSet
 {
 public:
@@ -61,6 +63,8 @@ public:
 		Set("ImTex.DropShadow", new BOX_BRUSH("Common/im_drop_shadow", FMargin(4.f / 64.f)));
 
 		FSlateStyleRegistry::RegisterSlateStyle(*this);
+
+		ImGuiMathPropertyCustomization::Register();
 	}
 
 	~FImGuiStyleSet()

@@ -255,7 +255,35 @@ namespace ImGuiPropertyWidget
 	constexpr float DefaultRowHeight = 27.f;
 	constexpr float AssetPropertyRowHeight = 64.f;
 
+	static constexpr float ContainerContextMenuWidgetWidth = 36.f;
+	static constexpr float ContainerContextMenuWidgetWidth_Optional = 28.f;
+
 	IMGUIWIDGETS_API float GetDesiredRowHeight(TNonNullPtr<const FProperty> Property);
+
+	FORCEINLINE float GetContainerContextMenuWidgetWidth(TNonNullPtr<const FProperty> Property)
+	{
+		const FProperty* OwnerProperty = Property->GetOwner<FProperty>();
+		if (!OwnerProperty)
+		{
+			return 0.f;
+		}
+
+		const FOptionalProperty* OptionalProperty = CastField<FOptionalProperty>(OwnerProperty);
+		if (OptionalProperty)
+		{
+			return ContainerContextMenuWidgetWidth_Optional;
+		}
+
+		const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(OwnerProperty);
+		const FSetProperty* SetProperty = CastField<FSetProperty>(OwnerProperty);
+		const FMapProperty* MapProperty = CastField<FMapProperty>(OwnerProperty);
+		if (ArrayProperty || SetProperty || MapProperty)
+		{
+			return ContainerContextMenuWidgetWidth;
+		}
+
+		return 0.f;
+	}
 };
 
 struct FImGuiPropertyDrawContext
@@ -297,7 +325,7 @@ struct FImGuiPropertyTypeCustomization
 {
 	float (*GetDesiredRowHeight)(TNonNullPtr<const FProperty> Property) = nullptr;
 	bool  (*CustomHeaderContentFunc)(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, bool bSkipDrawingWidget) = nullptr;
-	void  (*CustomValueContentFunc)(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex) = nullptr;
+	void  (*CustomValueContentFunc)(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, float AvailableContentWidth) = nullptr;
 	void  (*CustomRowFunc)(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex) = nullptr;
 };
 
@@ -318,7 +346,45 @@ namespace ImGuiPropertyWidget
 	IMGUIWIDGETS_API bool  DrawPropertyHeaderRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
 	IMGUIWIDGETS_API void  DrawPropertyWidgetRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex = INDEX_NONE);
 
-	IMGUIWIDGETS_API bool  ComboWidget(FImGuiTickContext* Context, UObject* Object, const FProperty* Property, void* PropertyContainer, int32 ArrayIndex = 0);
+	FORCEINLINE static void DrawStructPropertyInner(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex)
+	{
+		const FStructProperty* StructProperty = CastFieldChecked<FStructProperty>(Context.Property);
+		void* StructContainer = StructProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer, ImGuiPropertyUtils::IsStaticArrayProperty(StructProperty) ? ArrayIndex : 0);
+		const void* StructContainer_CDO = !Context.PropertyContainer_CDO ? nullptr : StructProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO, ImGuiPropertyUtils::IsStaticArrayProperty(StructProperty) ? ArrayIndex : 0);
+		for (TFieldIterator<FProperty> It(StructProperty->Struct); It; ++It)
+		{
+			FImGuiPropertyDrawContext MemberPropContext = Context;
+			MemberPropContext.SetInnerProperty(*It, StructContainer, StructContainer_CDO, Context.PropertyContainer);
+			DrawRow(MoveTemp(MemberPropContext), INDEX_NONE);
+		}
+	}
+
+	FORCEINLINE static void DrawObjectPropertyInner(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex)
+	{
+		const FObjectPropertyBase* ObjectProperty = CastFieldChecked<FObjectPropertyBase>(Context.Property);
+		UObject* Object = ObjectProperty->GetObjectPropertyValue_InContainer(Context.PropertyContainer, ImGuiPropertyUtils::IsStaticArrayProperty(ObjectProperty) ? ArrayIndex : 0);
+		if (!ensure(Object))
+		{
+			return;
+		}
+
+		const UClass* Class = Object->GetClass();
+
+		const UObject* Object_CDO = !Context.PropertyContainer_CDO ? nullptr : ObjectProperty->GetObjectPropertyValue_InContainer(Context.PropertyContainer_CDO, ImGuiPropertyUtils::IsStaticArrayProperty(ObjectProperty) ? ArrayIndex : 0);
+		if (!Object_CDO)
+		{
+			Object_CDO = Class->GetDefaultObject();
+		}
+
+		for (TFieldIterator<FProperty> It(Class); It; ++It)
+		{
+			FImGuiPropertyDrawContext MemberPropContext = Context;
+			MemberPropContext.SetInnerProperty(*It, Object, Object_CDO, nullptr);
+			DrawRow(MoveTemp(MemberPropContext), INDEX_NONE);
+		}
+	}
+
+	IMGUIWIDGETS_API bool ComboWidget(FImGuiTickContext* Context, UObject* Object, const FProperty* Property, void* PropertyContainer, int32 ArrayIndex = 0);
 }
 
 struct FImGuiPropertyWidget
