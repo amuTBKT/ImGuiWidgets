@@ -609,10 +609,12 @@ bool FImGuiAssetPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 		const FImGuiImageBindingParams BrowseToAssetIcon = ImGuiSubsystem->RegisterOneFrameResource(IMGUI_ICON_BRUSH("ImIcon.BrowseToAsset"), IconSize);
 		const bool bIsInvalidAsset = InSoftAssetPtr.IsNull();
 		ImGui::BeginDisabled(bIsInvalidAsset);
-		FImGuiScopedRevertDisabledState RevertDisabledState{ !bIsInvalidAsset };
-		if (FImGui::Button(Context, "BrowseToAsset", BrowseToAssetIcon, FImGui::GetSimpleButtonStyle()))
 		{
-			AssetPickerUtils::SyncContentBrowserToAsset(FAssetData(InSoftAssetPtr.ToSoftObjectPath().GetLongPackageName(), InSoftAssetPtr.ToSoftObjectPath().GetAssetPathString(), AssetClassPath.GetAssetPath()));
+			FImGuiScopedRevertDisabledState RevertDisabledState{ !bIsInvalidAsset };
+			if (FImGui::Button(Context, "BrowseToAsset", BrowseToAssetIcon, FImGui::GetSimpleButtonStyle()))
+			{
+				AssetPickerUtils::SyncContentBrowserToAsset(FAssetData(InSoftAssetPtr.ToSoftObjectPath().GetLongPackageName(), InSoftAssetPtr.ToSoftObjectPath().GetAssetPathString(), AssetClassPath.GetAssetPath()));
+			}
 		}
 		ImGui::EndDisabled();
 
