@@ -699,7 +699,7 @@ bool FImGuiClassPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 
 	auto Add_ClassViewer = [&](FSoftObjectPtr& InOutSoftClassPtr) -> ImVec2
 	{
-		const float ClassViewerComboxBoxWidth = FMath::Clamp(256.f * GlobalScale, 70.f * GlobalScale, ImGui::GetContentRegionAvail().x - (bShowClassIcons ? 100.f * GlobalScale : 0.f));
+		const float ClassViewerComboxBoxWidth = FMath::Clamp(256.f * GlobalScale, 70.f * GlobalScale, ImGui::CalcItemWidth() - (bShowClassIcons ? 100.f * GlobalScale : 0.f));
 		constexpr int32 PreviewTextCapacity = 64;
 		const int32 PreviewTextMaxLength = FMath::Clamp(FMath::CeilToInt(1.75f * ClassViewerComboxBoxWidth / ImGui::GetFontSize()) - 1, 4, PreviewTextCapacity);
 

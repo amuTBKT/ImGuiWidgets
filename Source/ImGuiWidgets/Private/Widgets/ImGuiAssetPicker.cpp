@@ -469,6 +469,7 @@ bool FImGuiAssetPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 
 	// NOTE: combo widget should inherit the font size set by user but rest of the widget uses a fixed size of 15px
 	const float OriginalFontSize = ImGui::GetFontSize();
+	const float GlobalScale = ImGui::GetStyle().FontScaleMain;
 
 	auto& AssetContainer = AssetPickerUtils::GetAssetContainer(AssetClassPath);
 	const auto& AvailableAssets = AssetContainer.GetAvailableAssets();
@@ -525,8 +526,18 @@ bool FImGuiAssetPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 	}
 #endif
 
+	float ComboButtonWidth = ImGui::CalcItemWidth();
+	if (!bDrawCompactWidget)
+	{
+		ComboButtonWidth -= 50.f * GlobalScale + ImGui::GetStyle().ItemSpacing.x;
+	}
+	if (bShowResetIcon)
+	{
+		ComboButtonWidth -= 20.f * GlobalScale + ImGui::GetStyle().ItemSpacing.x;
+	}
+	ComboButtonWidth = FMath::Min(200.f, ComboButtonWidth);
+
 	UImGuiSubsystem* ImGuiSubsystem = UImGuiSubsystem::Get();
-	const float GlobalScale = ImGui::GetStyle().FontScaleMain;
 	static const FButtonStyle& HoverButtonStyle = []()
 		{
 			FButtonStyle Style = FImGui::GetHoverOnlyButtonStyle();
@@ -902,6 +913,7 @@ bool FImGuiAssetPicker::DrawInternal(FImGuiTickContext* Context, const char* Lab
 			{
 				ImGui::PushFont(nullptr, OriginalFontSize);
 			}
+			ImGui::SetNextItemWidth(ComboButtonWidth);
 			if (FImGui::ComboButton(Context, "##PopupButton", TCHAR_TO_UTF8(*PreviewText), FImGui::GetComboButtonStyle()))
 			{
 				ImGui::OpenPopup(AssetViewerPopupName);

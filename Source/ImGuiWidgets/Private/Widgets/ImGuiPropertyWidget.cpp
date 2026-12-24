@@ -832,12 +832,12 @@ namespace ImGuiPropertyWidgetUtils
 			ImGui::TableSetColumnIndex(1);
 			{
 				FImGui::OffsetCursorX(ImGui::GetStyle().ItemSpacing.x);
+				const float AvailableContentWidth = ImGui::GetColumnWidth() - ImGuiPropertyWidget::ContainerContextMenuButtonWidth;
 
 				if (ValueStructProperty)
 				{
 					if (PropertyCustomization && PropertyCustomization->CustomValueContentFunc)
 					{
-						const float AvailableContentWidth = ImGui::GetColumnWidth() - ImGuiPropertyWidget::ContainerContextMenuWidgetWidth;
 						PropertyCustomization->CustomValueContentFunc(ValuePropContext, ArrayIndex, AvailableContentWidth);
 					}
 					else
@@ -861,7 +861,6 @@ namespace ImGuiPropertyWidgetUtils
 				{
 					if (PropertyCustomization && PropertyCustomization->CustomValueContentFunc)
 					{
-						const float AvailableContentWidth = ImGui::GetColumnWidth() - ImGuiPropertyWidget::ContainerContextMenuWidgetWidth;
 						PropertyCustomization->CustomValueContentFunc(ValuePropContext, ArrayIndex, AvailableContentWidth);
 					}
 					else
@@ -869,7 +868,7 @@ namespace ImGuiPropertyWidgetUtils
 						ImGui::BeginGroup();
 						FImGui::OffsetCursorY(FMath::CeilToFloat((ValuePropContext.RowHeight - ImGuiPropertyWidget::DefaultRowHeight) * 0.5f));
 
-						ImGuiPropertyWidget::DrawPropertyWidget(ValuePropContext, 0);
+						ImGuiPropertyWidget::DrawPropertyWidget(ValuePropContext, 0, AvailableContentWidth);
 
 						ImGui::EndGroup();
 					}
@@ -940,7 +939,8 @@ namespace ImGuiPropertyWidgetUtils
 
 				FImGuiPropertyDrawContext ValuePropContext = Context;
 				ValuePropContext.SetInnerProperty(MapProperty->ValueProp, PairPtr, PairPtr_CDO, Context.OwnerPropertyContainer);
-				ImGuiPropertyWidget::DrawPropertyWidget(ValuePropContext, 0);
+				const float AvailableContentWidth = ImGui::GetColumnWidth() - ImGuiPropertyWidget::ContainerContextMenuButtonWidth;
+				ImGuiPropertyWidget::DrawPropertyWidget(ValuePropContext, 0, AvailableContentWidth);
 				ImGui::EndGroup();
 
 				ImGui::SameLine();
@@ -1027,11 +1027,11 @@ namespace ImGuiPropertyWidgetUtils
 
 			ImGui::TableSetColumnIndex(1);
 			{
+				const float AvailableContentWidth = ImGui::GetColumnWidth() - ImGuiPropertyWidget::ContainerContextMenuButtonWidth_Optional;
 				FImGui::OffsetCursorX(ImGui::GetStyle().ItemSpacing.x);
 
 				if (PropertyCustomization && PropertyCustomization->CustomValueContentFunc)
 				{
-					const float AvailableContentWidth = ImGui::GetColumnWidth() - ImGuiPropertyWidget::ContainerContextMenuWidgetWidth_Optional;
 					PropertyCustomization->CustomValueContentFunc(ValuePropContext, INDEX_NONE, AvailableContentWidth);
 				}
 				else if (ValueStructProperty)
@@ -1053,7 +1053,7 @@ namespace ImGuiPropertyWidgetUtils
 					ImGui::BeginGroup();
 					FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - ImGuiPropertyWidget::DefaultRowHeight) * 0.5f));
 
-					ImGuiPropertyWidget::DrawPropertyWidget(ValuePropContext, 0);
+					ImGuiPropertyWidget::DrawPropertyWidget(ValuePropContext, 0, AvailableContentWidth);
 
 					ImGui::EndGroup();
 				}
@@ -1093,10 +1093,11 @@ namespace ImGuiPropertyWidgetUtils
 			ImGui::TableSetColumnIndex(1);
 			{
 				FImGui::OffsetCursorX(ImGui::GetStyle().ItemSpacing.x);
+				const float AvailableContentWidth = ImGui::GetColumnWidth() - ImGuiPropertyWidget::ContainerContextMenuButtonWidth_Optional;
 
 				if (bIsValueSet)
 				{
-					ImGuiPropertyWidget::DrawPropertyWidget(ValuePropContext, INDEX_NONE);
+					ImGuiPropertyWidget::DrawPropertyWidget(ValuePropContext, INDEX_NONE, AvailableContentWidth);
 				}
 
 				ImGui::SameLine();
@@ -2035,7 +2036,7 @@ namespace ImGuiPropertyWidget
 			{
 				if (PropertyCustomization && PropertyCustomization->CustomValueContentFunc)
 				{
-					const float AvailableContentWidth = ImGui::GetColumnWidth() - GetContainerContextMenuWidgetWidth(Context.Property);
+					const float AvailableContentWidth = ImGui::GetColumnWidth() - (ArrayIndex != INDEX_NONE ? GetContainerContextMenuButtonWidth(Property) : 0.f);
 					PropertyCustomization->CustomValueContentFunc(Context, ArrayIndex, AvailableContentWidth);
 				}
 				else
@@ -2063,7 +2064,8 @@ namespace ImGuiPropertyWidget
 			{
 				ImGui::BeginGroup();
 				FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - DefaultRowHeight) * 0.5f));
-				DrawPropertyWidget(Context, IsStaticArrayProperty(Property) ? ArrayIndex : INDEX_NONE);
+				const float AvailableContentWidth = ImGui::GetColumnWidth() - (ArrayIndex != INDEX_NONE ? GetContainerContextMenuButtonWidth(Property) : 0.f);
+				DrawPropertyWidget(Context, IsStaticArrayProperty(Property) ? ArrayIndex : INDEX_NONE, AvailableContentWidth);
 				ImGui::EndGroup();
 
 				ImGui::SameLine();
@@ -2122,7 +2124,8 @@ namespace ImGuiPropertyWidget
 		{
 			FImGui::OffsetCursorX(ImGui::GetStyle().ItemSpacing.x);
 
-			DrawPropertyWidget(Context, IsStaticArrayProperty(Property) ? ArrayIndex : INDEX_NONE);
+			const float AvailableContentWidth = ImGui::GetColumnWidth() - (ArrayIndex != INDEX_NONE ? GetContainerContextMenuButtonWidth(Property) : 0.f);
+			DrawPropertyWidget(Context, IsStaticArrayProperty(Property) ? ArrayIndex : INDEX_NONE, AvailableContentWidth);
 
 			ImGui::SameLine();
 
@@ -2406,7 +2409,7 @@ namespace ImGuiPropertyWidget
 	template<> struct TCPPToFProperty<double> { using Type = FDoubleProperty; };
 
 	template <typename T>
-	static bool DrawNumericWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, bool& bModified)
+	static bool DrawNumericWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, bool& bModified, float ContentRegionAvailWidth)
 	{
 		using TPropertyType = TCPPToFProperty<T>::Type;
 		const TPropertyType* NumericProperty = CastField<TPropertyType>(Context.Property);
@@ -2436,7 +2439,7 @@ namespace ImGuiPropertyWidget
 
 		if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
 		{
-			ImGui::SetNextItemWidth(128.f);
+			ImGui::SetNextItemWidth(FMath::Clamp(ContentRegionAvailWidth, 32.f, 128.f));
 		}
 		ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding, 2.f);
 		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.f);
@@ -2452,14 +2455,17 @@ namespace ImGuiPropertyWidget
 		return true;
 	}
 
-	static const char* DrawStringWidget(const FString& Value)
+	static const char* DrawStringWidget(const FString& Value, float ContentRegionAvailWidth)
 	{
 		static char StringBuffer[128];
 
 		FAnsiString ValueANSI = TCHAR_TO_UTF8(*Value);
 		FMemory::Memcpy(StringBuffer, *ValueANSI, ValueANSI.Len() + 1);
 
-		ImGui::SetNextItemWidth(128);
+		if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
+		{
+			ImGui::SetNextItemWidth(FMath::Clamp(ContentRegionAvailWidth, 32.f, 128.f));
+		}
 		ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding, 4.5f);
 		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.f);
 		ImGui::PushStyleColor(ImGuiCol_Text, 0xffffffff);
@@ -2473,7 +2479,7 @@ namespace ImGuiPropertyWidget
 	// TODO: these should be pooled or stored inside property widget
 	TMap<uint32, FImGuiClassPicker> ClassPickers;
 	TMap<uint32, FImGuiAssetPicker> AssetPickers;
-	static bool DrawAssetPicker(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, bool& bModified)
+	static bool DrawAssetPicker(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, bool& bModified, float ContentRegionAvailWidth)
 	{
 		DECLARE_SCOPE_CYCLE_COUNTER(TEXT("PropertyWidget::DrawAssetPicker"), STAT_ImGuiDrawAssetPicker, STATGROUP_ImGui);
 
@@ -2552,6 +2558,10 @@ namespace ImGuiPropertyWidget
 #endif
 		}
 
+		if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
+		{
+			ImGui::SetNextItemWidth(FMath::Clamp(ContentRegionAvailWidth, 100.f, 300.f));
+		}
 		bModified = AssetPicker->Draw(Context.TickContext, "##Asset", CurrentAsset, EImGuiAssetPickerFlags::None);
 		if (bModified)
 		{
@@ -2581,7 +2591,7 @@ namespace ImGuiPropertyWidget
 		return true;
 	}
 
-	static bool DrawClassPicker(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, bool& bModified)
+	static bool DrawClassPicker(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, bool& bModified, float ContentRegionAvailWidth)
 	{
 		DECLARE_SCOPE_CYCLE_COUNTER(TEXT("PropertyWidget::DrawClassPicker"), STAT_ImGuiDrawClassPicker, STATGROUP_ImGui);
 
@@ -2701,6 +2711,11 @@ namespace ImGuiPropertyWidget
 				bShowIcons = false;
 			}
 		}
+
+		if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
+		{
+			ImGui::SetNextItemWidth(FMath::Clamp(ContentRegionAvailWidth, 100.f, 300.f));
+		}
 		bModified = ClassPicker->Draw(Context.TickContext, "##Class", CurrentAsset, !bShowIcons ? EImGuiClassPickerFlags::DisableIcons : EImGuiClassPickerFlags::None);
 		if (bModified)
 		{
@@ -2736,7 +2751,7 @@ namespace ImGuiPropertyWidget
 
 	// TODO: this is all very hacky atm
 	// Need to handle defer edits, handling set/map collisions, more property types...
-	bool DrawPropertyWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex)
+	bool DrawPropertyWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, float ContentRegionAvailWidth)
 	{
 		FImGuiTickScope TickScope{ Context.TickContext };
 
@@ -2750,15 +2765,23 @@ namespace ImGuiPropertyWidget
 		const FProperty* Property = Context.Property;
 		void* Container = Context.PropertyContainer;
 
+		if (ContentRegionAvailWidth < 0.f)
+		{
+			ContentRegionAvailWidth = ImGui::GetContentRegionAvail().x;
+		}
+
 		if (DoesPropertySupportComboWidget(Property))
 		{
-			ImGui::SetNextItemWidth(128);
+			if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
+			{
+				ImGui::SetNextItemWidth(FMath::Clamp(ContentRegionAvailWidth, 32.f, 128.f));
+			}
 			bModified = ComboWidget(TickContext, Context.Object, Context.Property, Context.PropertyContainer, ArrayIndex);
 		}
 		else if (const FStrProperty* StrProperty = CastField<FStrProperty>(Property))
 		{
 			const FString& PropertyValue = StrProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
-			if (const char* NewValue = DrawStringWidget(PropertyValue))
+			if (const char* NewValue = DrawStringWidget(PropertyValue, ContentRegionAvailWidth))
 			{
 				StrProperty->SetPropertyValue_InContainer(Container, UTF8_TO_TCHAR(NewValue), ArrayIndex);
 			}
@@ -2766,7 +2789,7 @@ namespace ImGuiPropertyWidget
 		else if (const FNameProperty* NameProperty = CastField<FNameProperty>(Property))
 		{
 			FName PropertyValue = NameProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
-			if (const char* NewValue = DrawStringWidget(PropertyValue.ToString()))
+			if (const char* NewValue = DrawStringWidget(PropertyValue.ToString(), ContentRegionAvailWidth))
 			{
 				NameProperty->SetPropertyValue_InContainer(Container, FName(NewValue), ArrayIndex);
 			}
@@ -2774,26 +2797,29 @@ namespace ImGuiPropertyWidget
 		else if (const FTextProperty* TextProperty = CastField<FTextProperty>(Property))
 		{
 			FText PropertyValue = TextProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
-			if (const char* NewValue = DrawStringWidget(PropertyValue.ToString()))
+			if (const char* NewValue = DrawStringWidget(PropertyValue.ToString(), ContentRegionAvailWidth))
 			{
 				TextProperty->SetPropertyValue_InContainer(Container, FText::FromString(NewValue), ArrayIndex);
 			}
 		}
-		else if (DrawNumericWidget<uint8>(Context, ArrayIndex, bModified)	||
-				 DrawNumericWidget<uint16>(Context, ArrayIndex, bModified)	||
-				 DrawNumericWidget<uint32>(Context, ArrayIndex, bModified)	||
-				 DrawNumericWidget<int8>(Context, ArrayIndex, bModified)	||
-				 DrawNumericWidget<int16>(Context, ArrayIndex, bModified)	||
-				 DrawNumericWidget<int32>(Context, ArrayIndex, bModified)	||
-				 DrawNumericWidget<float>(Context, ArrayIndex, bModified)	||
-				 DrawNumericWidget<double>(Context, ArrayIndex, bModified))
+		else if (DrawNumericWidget<uint8>(Context, ArrayIndex, bModified, ContentRegionAvailWidth)	||
+				 DrawNumericWidget<uint16>(Context, ArrayIndex, bModified, ContentRegionAvailWidth)	||
+				 DrawNumericWidget<uint32>(Context, ArrayIndex, bModified, ContentRegionAvailWidth)	||
+				 DrawNumericWidget<int8>(Context, ArrayIndex, bModified, ContentRegionAvailWidth)	||
+				 DrawNumericWidget<int16>(Context, ArrayIndex, bModified, ContentRegionAvailWidth)	||
+				 DrawNumericWidget<int32>(Context, ArrayIndex, bModified, ContentRegionAvailWidth)	||
+				 DrawNumericWidget<float>(Context, ArrayIndex, bModified, ContentRegionAvailWidth)	||
+				 DrawNumericWidget<double>(Context, ArrayIndex, bModified, ContentRegionAvailWidth))
 		{
 		}
 		else if (const FBoolProperty* BoolProperty = CastField<FBoolProperty>(Property))
 		{
 			bool Value = BoolProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
 
-			ImGui::SetNextItemWidth(128);
+			if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
+			{
+				ImGui::SetNextItemWidth(FMath::Clamp(ContentRegionAvailWidth, 32.f, 128.f));
+			}
 			FImGui::OffsetCursorY(1.f);
 			bModified = FImGui::CheckBox(TickContext, "##Bool", &Value, FImGui::GetCheckBoxStyle());
 			if (bModified)
@@ -2801,10 +2827,10 @@ namespace ImGuiPropertyWidget
 				BoolProperty->SetPropertyValue_InContainer(Container, Value, ArrayIndex);
 			}
 		}
-		else if (DrawClassPicker(Context, ArrayIndex, bModified))
+		else if (DrawClassPicker(Context, ArrayIndex, bModified, ContentRegionAvailWidth))
 		{
 		}
-		else if (DrawAssetPicker(Context, ArrayIndex, bModified))
+		else if (DrawAssetPicker(Context, ArrayIndex, bModified, ContentRegionAvailWidth))
 		{
 		}
 		else

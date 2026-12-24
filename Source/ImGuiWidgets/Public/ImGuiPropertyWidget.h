@@ -255,12 +255,13 @@ namespace ImGuiPropertyWidget
 	constexpr float DefaultRowHeight = 27.f;
 	constexpr float AssetPropertyRowHeight = 64.f;
 
-	static constexpr float ContainerContextMenuWidgetWidth = 36.f;
-	static constexpr float ContainerContextMenuWidgetWidth_Optional = 28.f;
+	static constexpr float ContainerContextMenuButtonWidth = 36.f;
+	static constexpr float ContainerContextMenuButtonWidth_Optional = 28.f;
 
 	IMGUIWIDGETS_API float GetDesiredRowHeight(TNonNullPtr<const FProperty> Property);
 
-	FORCEINLINE float GetContainerContextMenuWidgetWidth(TNonNullPtr<const FProperty> Property)
+	// width for context menu button showed for container elements (for Insert/Delete/Duplicate options)
+	FORCEINLINE float GetContainerContextMenuButtonWidth(TNonNullPtr<const FProperty> Property)
 	{
 		const FProperty* OwnerProperty = Property->GetOwner<FProperty>();
 		if (!OwnerProperty)
@@ -271,7 +272,7 @@ namespace ImGuiPropertyWidget
 		const FOptionalProperty* OptionalProperty = CastField<FOptionalProperty>(OwnerProperty);
 		if (OptionalProperty)
 		{
-			return ContainerContextMenuWidgetWidth_Optional;
+			return ContainerContextMenuButtonWidth_Optional;
 		}
 
 		const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(OwnerProperty);
@@ -279,7 +280,7 @@ namespace ImGuiPropertyWidget
 		const FMapProperty* MapProperty = CastField<FMapProperty>(OwnerProperty);
 		if (ArrayProperty || SetProperty || MapProperty)
 		{
-			return ContainerContextMenuWidgetWidth;
+			return ContainerContextMenuButtonWidth;
 		}
 
 		return 0.f;
@@ -337,7 +338,7 @@ namespace ImGuiPropertyWidget
 	IMGUIWIDGETS_API bool  BeginPropertyHeaderRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
 	IMGUIWIDGETS_API void  BeginPropertyWidgetRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
 	IMGUIWIDGETS_API void  DrawRowIndent(const FImGuiPropertyDrawContext& Context);
-	IMGUIWIDGETS_API bool  DrawPropertyWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
+	IMGUIWIDGETS_API bool  DrawPropertyWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, float ContentRegionAvailWidth = -1.f);
 	IMGUIWIDGETS_API bool  DrawContainerContextMenuWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
 	IMGUIWIDGETS_API bool  DrawResetIcon(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
 
