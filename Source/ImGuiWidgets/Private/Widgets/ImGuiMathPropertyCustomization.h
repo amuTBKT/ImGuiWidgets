@@ -20,6 +20,7 @@ namespace ImGuiMathPropertyCustomization
 		void* StructContainer = StructProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer, ImGuiPropertyUtils::IsStaticArrayProperty(StructProperty) ? ArrayIndex : 0);
 		const void* StructContainer_CDO = !Context.PropertyContainer_CDO ? nullptr : StructProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO, ImGuiPropertyUtils::IsStaticArrayProperty(StructProperty) ? ArrayIndex : 0);
 		ImGui::BeginGroup();
+		FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - ImGuiPropertyWidget::DefaultRowHeight) * 0.5f));
 		for (TFieldIterator<FProperty> It(StructProperty->Struct); It; ++It)
 		{
 			FImGuiNamedScope Scope{ GetTypeHash(*It) };

@@ -378,7 +378,7 @@ namespace ImGuiPropertyWidgetUtils
 			{
 				if (OwnerMapProperty->KeyProp == Operation.Property)
 				{
-					const bool bResetValueProperty = !OwnerMapProperty->KeyProp->IsA(FStructProperty::StaticClass()) || IsSoftClassPathProperty(OwnerMapProperty->KeyProp);
+					const bool bResetValueProperty = !OwnerMapProperty->KeyProp->IsA<FStructProperty>() || IsSoftClassPathProperty(OwnerMapProperty->KeyProp);
 					ResetProperty(Operation.OuterObject, OwnerMapProperty->ValueProp, Operation.PropertyContainer, Operation.PropertyContainer_CDO, Operation.ArrayIndex);
 				}
 			}
@@ -1181,7 +1181,7 @@ namespace ImGuiPropertyUtils
 	static FName GetPropertyOptionsMetaDataKey(const FProperty* Property)
 	{
 		// Only string and name properties can have options
-		if (Property->IsA(FStrProperty::StaticClass()) || Property->IsA(FNameProperty::StaticClass()))
+		if (Property->IsA<FStrProperty>() || Property->IsA<FNameProperty>())
 		{
 			const FProperty* OwnerProperty = Property->GetOwnerProperty();
 			static const FName GetOptionsName("GetOptions");
@@ -1236,14 +1236,9 @@ namespace ImGuiPropertyUtils
 		return *ExistingValue;
 	}
 
-	bool DoesPropertySupportComboWidget(const FProperty* Property)
+	bool DoesPropertySupportComboWidget(TNonNullPtr<const FProperty> Property)
 	{
-		if (!Property)
-		{
-			return false;
-		}
-
-		if (Property->IsA(FEnumProperty::StaticClass()))
+		if (Property->IsA<FEnumProperty>())
 		{
 			return true;
 		}
@@ -1910,7 +1905,7 @@ namespace ImGuiPropertyWidget
 			SructPropContext.RowHeight = GetDesiredRowHeight(Property);
 			DrawStructProperty(SructPropContext, ArrayIndex);
 		}
-		else if (Property->IsA(FObjectPropertyBase::StaticClass()) && IsInstancedProperty(Property) && !bIsMapKeyProp)
+		else if (Property->IsA<FObjectPropertyBase>() && IsInstancedProperty(Property) && !bIsMapKeyProp)
 		{
 			FPropertyScope PropertyScope{ Property, ArrayIndex };
 
@@ -2305,9 +2300,9 @@ namespace ImGuiPropertyWidget
 		return bValueChanged;
 	}
 
-	bool ComboWidget(FImGuiTickContext* Context, UObject* Object, const FProperty* Property, void* Container, int32 ArrayIndex)
+	bool ComboWidget(FImGuiTickContext* Context, UObject* Object, TNonNullPtr<const FProperty> Property, void* Container, int32 ArrayIndex)
 	{
-		if (!Container || !Property)
+		if (!Container)
 		{
 			return false;
 		}
@@ -2315,7 +2310,7 @@ namespace ImGuiPropertyWidget
 
 		FImGuiTickScope TickScope{ Context };
 
-		if (Property->IsA(FEnumProperty::StaticClass()))
+		if (Property->IsA<FEnumProperty>())
 		{
 			const FEnumProperty* EnumProperty = CastField<FEnumProperty>(Property);
 			void* ValuePtr = EnumProperty->ContainerPtrToValuePtr<void>(Container, ArrayIndex);

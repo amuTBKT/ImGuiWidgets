@@ -26,26 +26,30 @@ namespace ImGuiPropertyUtils
 	}
 	FORCEINLINE bool IsArrayProperty(TNonNullPtr<const FProperty> Property)
 	{
-		return Property->IsA(FArrayProperty::StaticClass());
+		return Property->IsA<FArrayProperty>();
 	}
 	FORCEINLINE bool IsSetProperty(TNonNullPtr<const FProperty> Property)
 	{
-		return Property->IsA(FSetProperty::StaticClass());
+		return Property->IsA<FSetProperty>();
 	}
 	FORCEINLINE bool IsMapProperty(TNonNullPtr<const FProperty> Property)
 	{
-		return Property->IsA(FMapProperty::StaticClass());
+		return Property->IsA<FMapProperty>();
+	}
+	FORCEINLINE bool IsOptionalProperty(TNonNullPtr<const FProperty> Property)
+	{
+		return Property->IsA<FOptionalProperty>();
 	}
 	FORCEINLINE bool IsStructProperty(TNonNullPtr<const FProperty> Property)
 	{
-		return Property->IsA(FStructProperty::StaticClass());
+		return Property->IsA<FStructProperty>();
 	}
-	FORCEINLINE bool IsSoftObjectPathProperty(const FProperty* Property)
+	FORCEINLINE bool IsSoftObjectPathProperty(TNonNullPtr<const FProperty> Property)
 	{
 		const FStructProperty* StructProp = CastField<const FStructProperty>(Property);
 		return StructProp && StructProp->Struct == TBaseStructure<FSoftObjectPath>::Get();
 	}
-	FORCEINLINE bool IsSoftClassPathProperty(const FProperty* Property)
+	FORCEINLINE bool IsSoftClassPathProperty(TNonNullPtr<const FProperty> Property)
 	{
 		const FStructProperty* StructProp = CastField<const FStructProperty>(Property);
 		return StructProp && StructProp->Struct == TBaseStructure<FSoftClassPath>::Get();
@@ -106,14 +110,14 @@ namespace ImGuiPropertyUtils
 		}
 #endif
 
-		if (Property->IsA(FClassProperty::StaticClass()) || Property->IsA(FSoftClassProperty::StaticClass()))
+		if (Property->IsA<FClassProperty>() || Property->IsA<FSoftClassProperty>())
 		{
 			return false;
 		}
 
-		return	Property->IsA(FObjectProperty::StaticClass())	  ||
-				Property->IsA(FSoftObjectProperty::StaticClass()) ||
-				Property->IsA(FWeakObjectProperty::StaticClass()) ||
+		return	Property->IsA<FObjectProperty>()	 ||
+				Property->IsA<FSoftObjectProperty>() ||
+				Property->IsA<FWeakObjectProperty>() ||
 				IsSoftObjectPathProperty(Property);
 	}
 	IMGUIWIDGETS_API const void* GetPropertyDefaultValue(TNonNullPtr<const FProperty> Property);
@@ -247,7 +251,7 @@ namespace ImGuiPropertyUtils
 		}
 	}
 
-	IMGUIWIDGETS_API bool DoesPropertySupportComboWidget(const FProperty* Property);
+	IMGUIWIDGETS_API bool DoesPropertySupportComboWidget(TNonNullPtr<const FProperty> Property);
 }
 
 namespace ImGuiPropertyWidget
@@ -263,22 +267,20 @@ namespace ImGuiPropertyWidget
 	// width for context menu button showed for container elements (for Insert/Delete/Duplicate options)
 	FORCEINLINE float GetContainerContextMenuButtonWidth(TNonNullPtr<const FProperty> Property)
 	{
+		using namespace ImGuiPropertyUtils;
+
 		const FProperty* OwnerProperty = Property->GetOwner<FProperty>();
 		if (!OwnerProperty)
 		{
 			return 0.f;
 		}
 
-		const FOptionalProperty* OptionalProperty = CastField<FOptionalProperty>(OwnerProperty);
-		if (OptionalProperty)
+		if (IsOptionalProperty(OwnerProperty))
 		{
 			return ContainerContextMenuButtonWidth_Optional;
 		}
 
-		const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(OwnerProperty);
-		const FSetProperty* SetProperty = CastField<FSetProperty>(OwnerProperty);
-		const FMapProperty* MapProperty = CastField<FMapProperty>(OwnerProperty);
-		if (ArrayProperty || SetProperty || MapProperty)
+		if (IsArrayProperty(OwnerProperty) || IsSetProperty(OwnerProperty) || IsMapProperty(OwnerProperty))
 		{
 			return ContainerContextMenuButtonWidth;
 		}
@@ -372,7 +374,7 @@ namespace ImGuiPropertyWidget
 		const UClass* Class = Object->GetClass();
 
 		const UObject* Object_CDO = !Context.PropertyContainer_CDO ? nullptr : ObjectProperty->GetObjectPropertyValue_InContainer(Context.PropertyContainer_CDO, ImGuiPropertyUtils::IsStaticArrayProperty(ObjectProperty) ? ArrayIndex : 0);
-		if (!Object_CDO)
+		if (!Object_CDO || Object_CDO->GetClass() != Class)
 		{
 			Object_CDO = Class->GetDefaultObject();
 		}
@@ -385,7 +387,7 @@ namespace ImGuiPropertyWidget
 		}
 	}
 
-	IMGUIWIDGETS_API bool ComboWidget(FImGuiTickContext* Context, UObject* Object, const FProperty* Property, void* PropertyContainer, int32 ArrayIndex = 0);
+	IMGUIWIDGETS_API bool ComboWidget(FImGuiTickContext* Context, UObject* Object, TNonNullPtr<const FProperty> Property, void* PropertyContainer, int32 ArrayIndex = 0);
 }
 
 struct FImGuiPropertyWidget
