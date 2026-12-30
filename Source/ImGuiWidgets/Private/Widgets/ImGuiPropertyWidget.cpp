@@ -1116,40 +1116,63 @@ namespace ImGuiPropertyWidgetUtils
 		}
 	}
 
-	static bool EnumWidget(FImGuiTickContext* Context, const UEnum* Enum, int32& SelectedIndex)
+	struct FEnumEntry
 	{
-		struct FEnumEntry
+		FAnsiString DisplayText;
+		FAnsiString TooltipText;
+		bool bHidden = false;
+	};
+	static TMap<const UEnum*, TArray<FEnumEntry>> CachedEnums;
+
+	static TArray<FEnumEntry>* CacheEnumClass(TNonNullPtr<const UEnum> EnumClass)
+	{
+		auto& NewData = CachedEnums.Add(EnumClass, TArray<FEnumEntry>());
+		NewData.Reserve(EnumClass->NumEnums());
+		for (int32 EnumIndex = 0; EnumIndex < EnumClass->NumEnums(); ++EnumIndex)
 		{
-			FAnsiString DisplayText;
-			FAnsiString TooltipText;
-			bool bHidden = false;
-		};
-		static TMap<const UEnum*, TArray<FEnumEntry>> CachedEnums;
-		const TArray<FEnumEntry>* CachedData = CachedEnums.Find(Enum);
-		if (!CachedData)
-		{
-			auto& NewData = CachedEnums.Add(Enum, TArray<FEnumEntry>());
-			NewData.Reserve(Enum->NumEnums());
-			for (int32 EnumIndex = 0; EnumIndex < Enum->NumEnums(); ++EnumIndex)
-			{
-				FEnumEntry& Entry = NewData.AddDefaulted_GetRef();
-				Entry.DisplayText = FAnsiString(*Enum->GetDisplayNameTextByIndex(EnumIndex).ToString());
+			FEnumEntry& Entry = NewData.AddDefaulted_GetRef();
+			Entry.DisplayText = FAnsiString(*EnumClass->GetDisplayNameTextByIndex(EnumIndex).ToString());
 
 #if WITH_METADATA
-				FText TooltipText = Enum->GetToolTipTextByIndex(EnumIndex);
-				if (!TooltipText.IsEmpty())
-				{
-					Entry.TooltipText = FAnsiString(*TooltipText.ToString());
-				}
-				Entry.bHidden = Enum->HasMetaData(TEXT("Hidden"), EnumIndex) || Enum->HasMetaData(TEXT("Spacer"), EnumIndex);
+			FText TooltipText = EnumClass->GetToolTipTextByIndex(EnumIndex);
+			if (!TooltipText.IsEmpty())
+			{
+				Entry.TooltipText = FAnsiString(*TooltipText.ToString());
+			}
+			Entry.bHidden = EnumClass->HasMetaData(TEXT("Hidden"), EnumIndex) || EnumClass->HasMetaData(TEXT("Spacer"), EnumIndex);
 #endif
 
-				if (Entry.TooltipText.IsEmpty())
-				{
-					Entry.TooltipText = Entry.DisplayText;
-				}
+			if (Entry.TooltipText.IsEmpty())
+			{
+				Entry.TooltipText = Entry.DisplayText;
 			}
-			CachedData = &NewData;
+		}
+		return &NewData;
+	}
+
+	static const char* GetEnumDisplayText(TNonNullPtr<const UEnum> EnumClass, int32 EnumIndex)
+	{
+		const TArray<FEnumEntry>* CachedData = CachedEnums.Find(EnumClass);
+		if (!CachedData)
+		{
+			CachedData = CacheEnumClass(EnumClass);
+		}
+		const TArray<FEnumEntry>& EnumData = *CachedData;
+
+		if (EnumData.IsValidIndex(EnumIndex))
+		{
+			return *EnumData[EnumIndex].DisplayText;
+		}
+
+		return nullptr;
+	}
+
+	static bool EnumWidget(FImGuiTickContext* Context, const UEnum* EnumClass, int32& SelectedIndex)
+	{
+		const TArray<FEnumEntry>* CachedData = CachedEnums.Find(EnumClass);
+		if (!CachedData)
+		{
+			CachedData = CacheEnumClass(EnumClass);
 		}
 		const TArray<FEnumEntry>& EnumData = *CachedData;
 
@@ -2198,6 +2221,16 @@ namespace ImGuiPropertyWidget
 		}
 	}
 
+	FORCEINLINE static void SetNextWidgetSize(float ExpectedWidth, float ContentRegionAvailWidth, float MinDesiredWidth = 128.f)
+	{
+		if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) > 0)
+		{
+			return;
+		}
+
+		ImGui::SetNextItemWidth(FMath::Clamp(ContentRegionAvailWidth, 32.f, FMath::Max(ExpectedWidth, MinDesiredWidth)));
+	}
+
 	template <typename T> struct TCppToFProperty;
 	template<> struct TCppToFProperty<uint8>  { using Type = FByteProperty; };
 	template<> struct TCppToFProperty<uint16> { using Type = FUInt16Property; };
@@ -2263,10 +2296,12 @@ namespace ImGuiPropertyWidget
 #endif
 		}
 
+		// TODO: switch to `SetNextWidgetSize` but not sure how to calculate item width here atm
 		if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
 		{
 			ImGui::SetNextItemWidth(FMath::Clamp(ContentRegionAvailWidth, 32.f, 128.f));
 		}
+
 		ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding, 2.f);
 		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.f);
 		ImGui::PushStyleColor(ImGuiCol_Text, 0xffffffff);
@@ -2359,10 +2394,8 @@ namespace ImGuiPropertyWidget
 			FMemory::Memcpy(ScratchData->StringBuffer.GetData(), *ValueANSI, ValueANSI.Len() + 1);
 		}
 
-		if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
-		{
-			ImGui::SetNextItemWidth(FMath::Clamp(ContentRegionAvailWidth, 32.f, 128.f));
-		}
+		SetNextWidgetSize(ImGui::CalcTextSize(ScratchData->StringBuffer.GetData()).x + 30.f, ContentRegionAvailWidth);
+
 		ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding, 4.5f);
 		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.f);
 		ImGui::PushStyleColor(ImGuiCol_Text, 0xffffffff);
@@ -2416,10 +2449,8 @@ namespace ImGuiPropertyWidget
 			return false;
 		}
 
-		if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
-		{
-			ImGui::SetNextItemWidth(FMath::Clamp(ContentRegionAvailWidth, 32.f, 128.f));
-		}
+		const char* DisplayText = ImGuiPropertyWidgetUtils::GetEnumDisplayText(EnumClass, SelectedIndex);
+		SetNextWidgetSize((DisplayText ? ImGui::CalcTextSize(DisplayText).x : 0.f) + 30.f, ContentRegionAvailWidth);
 
 		bModified = ImGuiPropertyWidgetUtils::EnumWidget(Context.TickContext, EnumClass, SelectedIndex);
 		if (bModified)
@@ -2501,10 +2532,7 @@ namespace ImGuiPropertyWidget
 			const FImGuiPropertyWidget::FScratchDataKey ScratchDataKey{ Context.Property, Context.PropertyContainer, ArrayIndex };
 			FComboOptionsWidgetScratchData* ScratchData = nullptr;
 
-			if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
-			{
-				ImGui::SetNextItemWidth(FMath::Clamp(ContentRegionAvailWidth, 32.f, 128.f));
-			}
+			SetNextWidgetSize(ImGui::CalcTextSize(*PreviewText).x + 30.f, ContentRegionAvailWidth);
 
 			FImGui::PushComboListViewDropdownStyle(TickContext, /*bNormalDropdown=*/false);
 			bool bPopupOpen = FImGui::BeginCombo(TickContext, "##ComboBox", *PreviewText, FImGui::GetComboButtonStyle());
@@ -2934,10 +2962,6 @@ namespace ImGuiPropertyWidget
 		{
 			bool Value = BoolProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
 
-			if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
-			{
-				ImGui::SetNextItemWidth(FMath::Clamp(ContentRegionAvailWidth, 32.f, 128.f));
-			}
 			FImGui::OffsetCursorY(1.f);
 			bModified = FImGui::CheckBox(TickContext, "##Bool", &Value, FImGui::GetCheckBoxStyle());
 			if (bModified)
