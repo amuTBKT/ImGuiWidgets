@@ -1990,7 +1990,10 @@ namespace ImGuiPropertyWidget
 			{
 				bShowChildProperties = BeginPropertyHeaderRow(Context, ArrayIndex);
 
+				ImGui::BeginGroup();
+				FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - ImGuiPropertyWidget::DefaultRowHeight) * 0.5f));
 				FImGui::TextBlock(GetDefaultPropertyLabel(Property, ArrayIndex));
+				ImGui::EndGroup();
 			}
 		}
 
