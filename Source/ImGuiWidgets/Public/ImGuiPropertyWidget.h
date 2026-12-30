@@ -250,8 +250,6 @@ namespace ImGuiPropertyUtils
 			Property->ClearValue_InContainer(PropertyContainer, FMath::Max(0, ArrayIndex));
 		}
 	}
-
-	IMGUIWIDGETS_API bool DoesPropertySupportComboWidget(TNonNullPtr<const FProperty> Property);
 }
 
 namespace ImGuiPropertyWidget
@@ -405,8 +403,6 @@ namespace ImGuiPropertyWidget
 			DrawRow(MoveTemp(MemberPropContext), INDEX_NONE);
 		}
 	}
-
-	IMGUIWIDGETS_API bool ComboWidget(FImGuiTickContext* Context, UObject* Object, TNonNullPtr<const FProperty> Property, void* PropertyContainer, int32 ArrayIndex = 0);
 }
 
 struct FImGuiPropertyWidget

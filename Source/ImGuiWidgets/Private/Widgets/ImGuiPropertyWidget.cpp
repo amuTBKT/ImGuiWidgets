@@ -1115,6 +1115,107 @@ namespace ImGuiPropertyWidgetUtils
 			}
 		}
 	}
+
+	static bool EnumWidget(FImGuiTickContext* Context, const UEnum* Enum, int32& SelectedIndex)
+	{
+		struct FEnumEntry
+		{
+			FAnsiString DisplayText;
+			FAnsiString TooltipText;
+			bool bHidden = false;
+		};
+		static TMap<const UEnum*, TArray<FEnumEntry>> CachedEnums;
+		const TArray<FEnumEntry>* CachedData = CachedEnums.Find(Enum);
+		if (!CachedData)
+		{
+			auto& NewData = CachedEnums.Add(Enum, TArray<FEnumEntry>());
+			NewData.Reserve(Enum->NumEnums());
+			for (int32 EnumIndex = 0; EnumIndex < Enum->NumEnums(); ++EnumIndex)
+			{
+				FEnumEntry& Entry = NewData.AddDefaulted_GetRef();
+				Entry.DisplayText = FAnsiString(*Enum->GetDisplayNameTextByIndex(EnumIndex).ToString());
+
+#if WITH_METADATA
+				FText TooltipText = Enum->GetToolTipTextByIndex(EnumIndex);
+				if (!TooltipText.IsEmpty())
+				{
+					Entry.TooltipText = FAnsiString(*TooltipText.ToString());
+				}
+				Entry.bHidden = Enum->HasMetaData(TEXT("Hidden"), EnumIndex) || Enum->HasMetaData(TEXT("Spacer"), EnumIndex);
+#endif
+
+				if (Entry.TooltipText.IsEmpty())
+				{
+					Entry.TooltipText = Entry.DisplayText;
+				}
+			}
+			CachedData = &NewData;
+		}
+		const TArray<FEnumEntry>& EnumData = *CachedData;
+
+		const char* PreviewText = EnumData.IsValidIndex(SelectedIndex) ? *EnumData[SelectedIndex].DisplayText : "None";
+		const char* TooltipText = EnumData.IsValidIndex(SelectedIndex) ? *EnumData[SelectedIndex].TooltipText : "";
+
+		const int32 PreviousSelection = SelectedIndex;
+
+		FImGui::PushComboListViewDropdownStyle(Context, /*bNormalDropdown=*/false);
+		if (FImGui::BeginCombo(Context, "##ComboBox", PreviewText, FImGui::GetComboButtonStyle()))
+		{
+			FImGui::BeginComboListViewDropdownBody(Context);
+
+			auto ComboListSelectable = [](bool bWasSelected, const FAnsiString& Text, const FAnsiString& TooltipText)
+				{
+					// TODO: ideally would prefer Selectable with custom text padding but that does not exist
+					// need something like SelectableTextAlign but using absolute unit otherwise list can misalign
+					float CursorPosX = ImGui::GetCursorPosX();
+					bool bSelected = ImGui::Selectable("", bWasSelected);
+
+					if (ImGui::IsWindowAppearing() && bWasSelected)
+					{
+						ImGui::ScrollToItem();
+						ImGui::SetItemDefaultFocus();
+					}
+
+					if (TooltipText.Len() > 0)
+					{
+						FImGui::SetItemTooltip(*TooltipText);
+					}
+
+					ImGui::SameLine(); ImGui::SetCursorPosX(CursorPosX + ImGui::GetStyle().ItemSpacing.x);
+					ImGui::TextUnformatted(*Text);
+					ImGui::SameLine(); ImGui::Dummy(ImVec2());
+
+					return bSelected;
+				};
+
+			for (int32 EnumIndex = 0; EnumIndex < EnumData.Num() - 1; ++EnumIndex)
+			{
+				bool bHidden = EnumData[EnumIndex].bHidden;
+				if (bHidden)
+				{
+					continue;
+				}
+
+				FImGuiNamedScope Scope{ EnumIndex };
+
+				if (ComboListSelectable(EnumIndex == SelectedIndex, EnumData[EnumIndex].DisplayText, EnumData[EnumIndex].TooltipText))
+				{
+					SelectedIndex = EnumIndex;
+				}
+			}
+
+			FImGui::EndComboListViewDropdownBody(Context);
+			ImGui::EndCombo();
+		}
+		FImGui::PopComboListViewDropdownStyle(Context);
+
+		if (FCStringAnsi::Strlen(TooltipText) > 0)
+		{
+			FImGui::SetItemTooltip(TooltipText);
+		}
+
+		return (PreviousSelection != SelectedIndex);
+	}
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1236,28 +1337,6 @@ namespace ImGuiPropertyUtils
 		return *ExistingValue;
 	}
 
-	bool DoesPropertySupportComboWidget(TNonNullPtr<const FProperty> Property)
-	{
-		if (Property->IsA<FEnumProperty>())
-		{
-			return true;
-		}
-		else if (const FByteProperty* ByteProperty = CastField<FByteProperty>(Property); (ByteProperty && ByteProperty->GetIntPropertyEnum()))
-		{
-			return true;
-		}
-
-#if WITH_METADATA
-		FName MetaDataKey = GetPropertyOptionsMetaDataKey(Property);
-		if (!MetaDataKey.IsNone())
-		{
-			return true;
-		}
-#endif
-
-		return false;
-	}
-
 	bool TrySetPropertyValueVoidPtr(const FProperty* Property, void* PropertyContainer, int32 ArrayIndex, const void* Value, const void* OwnerPropertyContainer)
 	{
 		if (CanSetPropertyValue(Property, Value, OwnerPropertyContainer))
@@ -1328,7 +1407,7 @@ void FImGuiPropertyWidget::SetObject(UObject* Object)
 
 		FAnsiString PropertyCategory;
 #if WITH_EDITORONLY_DATA
-		PropertyCategory = TCHAR_TO_UTF8(*Property->GetMetaData(TEXT("Category")));
+		PropertyCategory = FAnsiString(*Property->GetMetaData(TEXT("Category")));
 #endif
 		if (PropertyCategory.IsEmpty())
 		{
@@ -1737,8 +1816,6 @@ namespace ImGuiPropertyWidget
 			ImGuiPropertyWidgetUtils::ShowError_FailedReset_DuplicateEntry(IsSetProperty(Property->GetOwner<FProperty>()));
 		}
 
-		// TODO: Property changed events
-
 		if (bReset)
 		{
 			ImGuiPropertyWidgetUtils::QueuePropertyResetOperation(Context.Object, Property, PropertyContainer, PropertyContainer_CDO, ArrayIndex);
@@ -2121,260 +2198,6 @@ namespace ImGuiPropertyWidget
 		}
 	}
 
-	static bool EnumWidget(FImGuiTickContext* Context, const UEnum* Enum, int32& SelectedIndex)
-	{
-		struct FEnumEntry
-		{
-			FAnsiString DisplayText;
-			FAnsiString TooltipText;
-			bool bHidden = false;
-		};
-		static TMap<const UEnum*, TArray<FEnumEntry>> CachedEnums;
-		const TArray<FEnumEntry>* CachedData = CachedEnums.Find(Enum);
-		if (!CachedData)
-		{
-			auto& NewData = CachedEnums.Add(Enum, TArray<FEnumEntry>());
-			NewData.Reserve(Enum->NumEnums());
-			for (int32 EnumIndex = 0; EnumIndex < Enum->NumEnums(); ++EnumIndex)
-			{
-				FEnumEntry& Entry = NewData.AddDefaulted_GetRef();
-				Entry.DisplayText = TCHAR_TO_UTF8(*Enum->GetDisplayNameTextByIndex(EnumIndex).ToString());
-
-#if WITH_METADATA
-				FText TooltipText = Enum->GetToolTipTextByIndex(EnumIndex);
-				if (!TooltipText.IsEmpty())
-				{
-					Entry.TooltipText = TCHAR_TO_UTF8(*TooltipText.ToString());
-				}
-				Entry.bHidden = Enum->HasMetaData(TEXT("Hidden"), EnumIndex) || Enum->HasMetaData(TEXT("Spacer"), EnumIndex);
-#endif
-
-				if (Entry.TooltipText.IsEmpty())
-				{
-					Entry.TooltipText = Entry.DisplayText;
-				}
-			}
-			CachedData = &NewData;
-		}
-		const TArray<FEnumEntry>& EnumData = *CachedData;
-
-		const char* PreviewText = EnumData.IsValidIndex(SelectedIndex) ? *EnumData[SelectedIndex].DisplayText : "None";
-		const char* TooltipText = EnumData.IsValidIndex(SelectedIndex) ? *EnumData[SelectedIndex].TooltipText : "";
-
-		const int32 PreviousSelection = SelectedIndex;
-
-		FImGui::PushComboListViewDropdownStyle(Context, /*bNormalDropdown=*/false);
-		if (FImGui::BeginCombo(Context, "##ComboBox", PreviewText, FImGui::GetComboButtonStyle()))
-		{
-			FImGui::BeginComboListViewDropdownBody(Context);
-
-			auto ComboListSelectable = [](bool bWasSelected, const FAnsiString& Text, const FAnsiString& TooltipText)
-				{
-					// TODO: ideally would prefer Selectable with custom text padding but that does not exist
-					// need something like SelectableTextAlign but using absolute unit otherwise list can misalign
-					float CursorPosX = ImGui::GetCursorPosX();
-					bool bSelected = ImGui::Selectable("", bWasSelected);
-
-					if (ImGui::IsWindowAppearing() && bWasSelected)
-					{
-						ImGui::ScrollToItem();
-						ImGui::SetItemDefaultFocus();
-					}
-
-					if (TooltipText.Len() > 0)
-					{
-						FImGui::SetItemTooltip(*TooltipText);
-					}
-
-					ImGui::SameLine(); ImGui::SetCursorPosX(CursorPosX + ImGui::GetStyle().ItemSpacing.x);
-					ImGui::TextUnformatted(*Text);
-					ImGui::SameLine(); ImGui::Dummy(ImVec2());
-
-					return bSelected;
-				};
-
-			for (int32 EnumIndex = 0; EnumIndex < EnumData.Num() - 1; ++EnumIndex)
-			{
-				bool bHidden = EnumData[EnumIndex].bHidden;
-				if (bHidden)
-				{
-					continue;
-				}
-
-				FImGuiNamedScope Scope{ EnumIndex };
-
-				if (ComboListSelectable(EnumIndex == SelectedIndex, EnumData[EnumIndex].DisplayText, EnumData[EnumIndex].TooltipText))
-				{
-					SelectedIndex = EnumIndex;
-				}
-			}
-
-			FImGui::EndComboListViewDropdownBody(Context);
-			ImGui::EndCombo();
-		}
-		FImGui::PopComboListViewDropdownStyle(Context);
-
-		if (FCStringAnsi::Strlen(TooltipText) > 0)
-		{
-			FImGui::SetItemTooltip(TooltipText);
-		}
-
-		return (PreviousSelection != SelectedIndex);
-	}
-
-	static bool ComboOptionsWidget(FImGuiTickContext* Context, const TArray<FString>& Options, FString& CurrentValue)
-	{
-		const char* PreviewText = TCHAR_TO_UTF8(*CurrentValue);
-		bool bValueChanged = false;
-
-		ImGui::BeginDisabled(Options.IsEmpty());
-
-		FImGui::PushComboListViewDropdownStyle(Context, /*bNormalDropdown=*/false);
-		if (FImGui::BeginCombo(Context, "##ComboBox", PreviewText, FImGui::GetComboButtonStyle()))
-		{
-			FImGui::BeginComboListViewDropdownBody(Context);
-
-			auto ComboListSelectable = [](bool bWasSelected, const char* Text)
-				{
-					// TODO: ideally would prefer Selectable with custom text padding but that does not exist
-					// need something like SelectableTextAlign but using absolute unit otherwise list can misalign
-					float CursorPosX = ImGui::GetCursorPosX();
-					bool bSelected = ImGui::Selectable("", bWasSelected);
-
-					if (ImGui::IsWindowAppearing() && bWasSelected)
-					{
-						ImGui::ScrollToItem();
-						ImGui::SetItemDefaultFocus();
-					}
-
-					ImGui::SameLine(); ImGui::SetCursorPosX(CursorPosX + ImGui::GetStyle().ItemSpacing.x);
-					ImGui::TextUnformatted(Text);
-					ImGui::SameLine(); ImGui::Dummy(ImVec2());
-
-					return bSelected;
-				};
-
-			for (int32 OptionIndex = 0; OptionIndex < Options.Num(); ++OptionIndex)
-			{
-				FImGuiNamedScope Scope{ OptionIndex };
-
-				if (ComboListSelectable(CurrentValue == Options[OptionIndex], TCHAR_TO_ANSI(*Options[OptionIndex])))
-				{
-					bValueChanged = true;
-					CurrentValue = Options[OptionIndex];
-				}
-			}
-
-			FImGui::EndComboListViewDropdownBody(Context);
-			ImGui::EndCombo();
-		}
-		FImGui::PopComboListViewDropdownStyle(Context);
-
-		ImGui::EndDisabled();
-
-		if (Options.IsEmpty())
-		{
-			FImGui::SetItemTooltip("GetOptions() returned no results");
-		}
-		else if (FCStringAnsi::Strlen(PreviewText) > 0)
-		{
-			FImGui::SetItemTooltip(PreviewText);
-		}
-
-		return bValueChanged;
-	}
-
-	bool ComboWidget(FImGuiTickContext* Context, UObject* Object, TNonNullPtr<const FProperty> Property, void* Container, int32 ArrayIndex)
-	{
-		if (!Container)
-		{
-			return false;
-		}
-		ArrayIndex = FMath::Max(0, ArrayIndex);
-
-		FImGuiTickScope TickScope{ Context };
-
-		if (Property->IsA<FEnumProperty>())
-		{
-			const FEnumProperty* EnumProperty = CastField<FEnumProperty>(Property);
-			void* ValuePtr = EnumProperty->ContainerPtrToValuePtr<void>(Container, ArrayIndex);
-			int32 SelectedIndex = EnumProperty->GetUnderlyingProperty()->GetSignedIntPropertyValue(ValuePtr);
-
-			if (EnumWidget(Context, EnumProperty->GetEnum(), SelectedIndex))
-			{
-				EnumProperty->GetUnderlyingProperty()->SetIntPropertyValue(ValuePtr, (int64)SelectedIndex);
-				return true;
-			}
-			return false;
-		}
-		else if (const FByteProperty* ByteProperty = CastField<FByteProperty>(Property); (ByteProperty && ByteProperty->GetIntPropertyEnum()))
-		{
-			void* ValuePtr = ByteProperty->ContainerPtrToValuePtr<void>(Container, ArrayIndex);
-			int32 SelectedIndex = ByteProperty->GetPropertyValue(ValuePtr);
-
-			if (EnumWidget(Context, ByteProperty->GetIntPropertyEnum(), SelectedIndex))
-			{
-				ByteProperty->SetIntPropertyValue(ValuePtr, (int64)SelectedIndex);
-				return true;
-			}
-			return false;
-		}
-
-#if WITH_METADATA
-		FName MetaDataKey = Object ? GetPropertyOptionsMetaDataKey(Property) : NAME_None;
-		if (!MetaDataKey.IsNone())
-		{
-			FString GetOptionsFunctionName = Property->GetOwnerProperty()->GetMetaData(MetaDataKey);
-			if (!GetOptionsFunctionName.IsEmpty())
-			{
-				// TODO: This should be called once when combo popup appears
-				TArray<FString> AvailableOptions;
-				{
-					TArray<FName> NameOptions;
-					if (PropertyPathHelpers::GetPropertyValue(Object, GetOptionsFunctionName, AvailableOptions))
-					{
-					}
-					else if (PropertyPathHelpers::GetPropertyValue(Object, GetOptionsFunctionName, NameOptions))
-					{
-						Algo::Transform(NameOptions, AvailableOptions, [](const FName& InName) { return InName.ToString(); });
-					}
-				}
-
-				const FStrProperty* StrProperty = CastField<FStrProperty>(Property);
-				const FNameProperty* NameProperty = CastField<FNameProperty>(Property);
-				FString PropertyValue;
-				if (StrProperty)
-				{
-					PropertyValue = StrProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
-				}
-				else if (NameProperty)
-				{
-					PropertyValue = NameProperty->GetPropertyValue_InContainer(Container, ArrayIndex).ToString();
-				}
-
-				if (ComboOptionsWidget(Context, AvailableOptions, PropertyValue))
-				{
-					if (StrProperty)
-					{
-						StrProperty->SetPropertyValue_InContainer(Container, PropertyValue, ArrayIndex);
-					}
-					else if (NameProperty)
-					{
-						NameProperty->SetPropertyValue_InContainer(Container, FName(PropertyValue), ArrayIndex);
-					}
-					return true;
-				}
-			}
-			return false;
-		}
-#endif //#if WITH_METADATA
-
-		TAnsiStringBuilder<128> StringBuilder;
-		StringBuilder.Appendf("Property('%s') is not compatible with Combo widget", TCHAR_TO_UTF8(*Property->GetName()));
-		FImGui::DrawWarningMessageBox(Context, 4.f, ImVec4(1.f, 0.f, 0.f, 1.f), *StringBuilder);
-		return false;
-	}
-
 	template <typename T> struct TCppToFProperty;
 	template<> struct TCppToFProperty<uint8>  { using Type = FByteProperty; };
 	template<> struct TCppToFProperty<uint16> { using Type = FUInt16Property; };
@@ -2494,26 +2317,26 @@ namespace ImGuiPropertyWidget
 	struct FStringWidgetScratchData
 	{
 		TArray<char> StringBuffer;
-	};
 
-	static int32 StringWidget_TextInputCallback(ImGuiInputTextCallbackData* CallbackData)
-	{
-		if (CallbackData->EventFlag == ImGuiInputTextFlags_CallbackResize)
+		static void CleanupFunc(void* Ptr)
 		{
-			FStringWidgetScratchData* ScratchData = (FStringWidgetScratchData*)CallbackData->UserData;
-			ScratchData->StringBuffer.SetNumZeroed(CallbackData->BufSize);
-
-			CallbackData->Buf = ScratchData->StringBuffer.GetData();
-			CallbackData->BufSize = ScratchData->StringBuffer.Num();
+			FStringWidgetScratchData* ScratchData = (FStringWidgetScratchData*)Ptr;
+			ScratchData->~FStringWidgetScratchData();
 		}
-		return 0;
-	}
 
-	static void StringWidget_ScratchDataCleanup(void* Ptr)
-	{
-		FStringWidgetScratchData* ScratchData = (FStringWidgetScratchData*)Ptr;
-		ScratchData->~FStringWidgetScratchData();
-	}
+		static int32 TextInputCallback(ImGuiInputTextCallbackData* CallbackData)
+		{
+			if (CallbackData->EventFlag == ImGuiInputTextFlags_CallbackResize)
+			{
+				FStringWidgetScratchData* ScratchData = (FStringWidgetScratchData*)CallbackData->UserData;
+				ScratchData->StringBuffer.SetNumZeroed(CallbackData->BufSize);
+
+				CallbackData->Buf = ScratchData->StringBuffer.GetData();
+				CallbackData->BufSize = ScratchData->StringBuffer.Num();
+			}
+			return 0;
+		}
+	};
 
 	static const char* DrawStringWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, const FString& Value, float ContentRegionAvailWidth)
 	{
@@ -2528,7 +2351,7 @@ namespace ImGuiPropertyWidget
 		{
 			ScratchData = &InactiveStateScratchData;
 
-			FAnsiString ValueANSI = TCHAR_TO_UTF8(*Value);
+			FAnsiString ValueANSI = FAnsiString(*Value);
 			if ((ValueANSI.Len() + 1) > ScratchData->StringBuffer.Num())
 			{
 				ScratchData->StringBuffer.SetNumZeroed(ValueANSI.Len() * 2);
@@ -2543,13 +2366,13 @@ namespace ImGuiPropertyWidget
 		ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding, 4.5f);
 		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.f);
 		ImGui::PushStyleColor(ImGuiCol_Text, 0xffffffff);
-		FImGui::EditableTextBox("##String", nullptr, ScratchData->StringBuffer.GetData(), ScratchData->StringBuffer.NumBytes(), ImGuiInputTextFlags_CallbackResize, &StringWidget_TextInputCallback, ScratchData);
+		FImGui::EditableTextBox("##String", nullptr, ScratchData->StringBuffer.GetData(), ScratchData->StringBuffer.NumBytes(), ImGuiInputTextFlags_CallbackResize, &FStringWidgetScratchData::TextInputCallback, ScratchData);
 		ImGui::PopStyleVar(2);
 		ImGui::PopStyleColor();
 
 		if (ImGui::IsItemActivated())
 		{
-			auto WidgetData = Widget->AllocateScratchData<FStringWidgetScratchData>(ScratchDataKey, *ScratchData, StringWidget_ScratchDataCleanup);
+			auto WidgetData = Widget->AllocateScratchData<FStringWidgetScratchData>(ScratchDataKey, *ScratchData, &FStringWidgetScratchData::CleanupFunc);
 			ensureAlways(WidgetData);
 		}
 
@@ -2565,6 +2388,213 @@ namespace ImGuiPropertyWidget
 
 		return nullptr;
 	}
+
+	static bool DrawEnumWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, bool& bModified, float ContentRegionAvailWidth)
+	{
+		const FEnumProperty* EnumProperty = CastField<FEnumProperty>(Context.Property);
+		const FByteProperty* ByteProperty = CastField<FByteProperty>(Context.Property);
+
+		int32 SelectedIndex = INDEX_NONE;
+		const UEnum* EnumClass = nullptr;
+		if (EnumProperty)
+		{
+			EnumClass = EnumProperty->GetEnum();
+
+			void* ValuePtr = EnumProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer, ArrayIndex);
+			SelectedIndex = EnumProperty->GetUnderlyingProperty()->GetSignedIntPropertyValue(ValuePtr);
+		}
+		else if (ByteProperty)
+		{
+			EnumClass = ByteProperty->GetIntPropertyEnum();
+
+			void* ValuePtr = ByteProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer, ArrayIndex);
+			SelectedIndex = ByteProperty->GetPropertyValue(ValuePtr);
+		}
+
+		if (!EnumClass)
+		{
+			return false;
+		}
+
+		if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
+		{
+			ImGui::SetNextItemWidth(FMath::Clamp(ContentRegionAvailWidth, 32.f, 128.f));
+		}
+
+		bModified = ImGuiPropertyWidgetUtils::EnumWidget(Context.TickContext, EnumClass, SelectedIndex);
+		if (bModified)
+		{
+			if (EnumProperty)
+			{
+				bModified = TrySetPropertyValueVoidPtr(EnumProperty, Context.PropertyContainer, ArrayIndex, &SelectedIndex, Context.OwnerPropertyContainer);
+			}
+			else if (ByteProperty)
+			{
+				bModified = TrySetPropertyValueVoidPtr(ByteProperty, Context.PropertyContainer, ArrayIndex, &SelectedIndex, Context.OwnerPropertyContainer);
+			}
+		}
+
+		return true;
+	}
+
+#if WITH_METADATA
+	struct FComboOptionsWidgetScratchData
+	{
+		TArray<FAnsiString> Options;
+
+		void PopuplateOptions(TNonNullPtr<const FProperty> Property, TNonNullPtr<UObject> Object, const FName& MetaDataKey)
+		{
+			Options.Reset();
+
+			FString GetOptionsFunctionName = Property->GetOwnerProperty()->GetMetaData(MetaDataKey);
+			if (!GetOptionsFunctionName.IsEmpty())
+			{
+				TArray<FString> StrOptions;
+				TArray<FName> NameOptions;
+				if (PropertyPathHelpers::GetPropertyValue(Object, GetOptionsFunctionName, StrOptions))
+				{
+					Algo::Transform(StrOptions, Options, [](const FString& InOption) { return FAnsiString(*InOption); });
+				}
+				else if (PropertyPathHelpers::GetPropertyValue(Object, GetOptionsFunctionName, NameOptions))
+				{
+					Algo::Transform(NameOptions, Options, [](const FName& InOption) { return FAnsiString(*InOption.ToString()); });
+				}
+			}
+		}
+
+		static void CleanupFunc(void* Ptr)
+		{
+			FComboOptionsWidgetScratchData* ScratchData = (FComboOptionsWidgetScratchData*)Ptr;
+			ScratchData->~FComboOptionsWidgetScratchData();
+		}
+	};
+
+	static bool DrawComboOptionsWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, bool& bModified, float ContentRegionAvailWidth)
+	{
+		FName MetaDataKey = GetPropertyOptionsMetaDataKey(Context.Property);
+		if (MetaDataKey.IsNone())
+		{
+			return false;
+		}
+
+		const FStrProperty* StrProperty = CastField<FStrProperty>(Context.Property);
+		const FNameProperty* NameProperty = CastField<FNameProperty>(Context.Property);
+		if (!StrProperty && !NameProperty)
+		{
+			return false;
+		}
+
+		FString CurrentValue;
+		if (StrProperty)
+		{
+			CurrentValue = StrProperty->GetPropertyValue_InContainer(Context.PropertyContainer, ArrayIndex);
+		}
+		else if (NameProperty)
+		{
+			CurrentValue = NameProperty->GetPropertyValue_InContainer(Context.PropertyContainer, ArrayIndex).ToString();
+		}
+
+		// actual widget logic
+		{
+			const FAnsiString PreviewText = FAnsiString(*CurrentValue);
+			FImGuiTickContext* TickContext = Context.TickContext;
+			const FImGuiPropertyWidget::FScratchDataKey ScratchDataKey{ Context.Property, Context.PropertyContainer, ArrayIndex };
+			FComboOptionsWidgetScratchData* ScratchData = nullptr;
+
+			if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
+			{
+				ImGui::SetNextItemWidth(FMath::Clamp(ContentRegionAvailWidth, 32.f, 128.f));
+			}
+
+			FImGui::PushComboListViewDropdownStyle(TickContext, /*bNormalDropdown=*/false);
+			bool bPopupOpen = FImGui::BeginCombo(TickContext, "##ComboBox", *PreviewText, FImGui::GetComboButtonStyle());
+			if (bPopupOpen)
+			{
+				if (ImGui::IsWindowAppearing())
+				{
+					ScratchData = Context.Widget->AllocateScratchData<FComboOptionsWidgetScratchData>(ScratchDataKey, FComboOptionsWidgetScratchData{}, &FComboOptionsWidgetScratchData::CleanupFunc);
+					ScratchData->PopuplateOptions(Context.Property, Context.Object, MetaDataKey);
+				}
+				else
+				{
+					ScratchData = Context.Widget->GetScratchData<FComboOptionsWidgetScratchData>(ScratchDataKey);
+				}
+
+				FImGui::BeginComboListViewDropdownBody(TickContext);
+
+				auto ComboListSelectable = [](bool bWasSelected, const char* Text)
+					{
+						// TODO: ideally would prefer Selectable with custom text padding but that does not exist
+						// need something like SelectableTextAlign but using absolute unit otherwise list can misalign
+						float CursorPosX = ImGui::GetCursorPosX();
+						bool bSelected = ImGui::Selectable("", bWasSelected);
+
+						if (ImGui::IsWindowAppearing() && bWasSelected)
+						{
+							ImGui::ScrollToItem();
+							ImGui::SetItemDefaultFocus();
+						}
+
+						ImGui::SameLine(); ImGui::SetCursorPosX(CursorPosX + ImGui::GetStyle().ItemSpacing.x);
+						ImGui::TextUnformatted(Text);
+						ImGui::SameLine(); ImGui::Dummy(ImVec2());
+
+						return bSelected;
+					};
+
+				if (ScratchData && !ScratchData->Options.IsEmpty())
+				{
+					for (int32 OptionIndex = 0; OptionIndex < ScratchData->Options.Num(); ++OptionIndex)
+					{
+						FImGuiNamedScope Scope{ OptionIndex };
+
+						if (ComboListSelectable(PreviewText.Equals(ScratchData->Options[OptionIndex]), *ScratchData->Options[OptionIndex]))
+						{
+							bModified = true;
+							CurrentValue = FString(*ScratchData->Options[OptionIndex]);
+						}
+					}
+				}
+				else
+				{
+					FImGuiNamedScope Scope{ INDEX_NONE };
+
+					ImGui::BeginDisabled();
+					ComboListSelectable(false, "GetOptions() returned no results");
+					ImGui::EndDisabled();
+				}
+
+				FImGui::EndComboListViewDropdownBody(TickContext);
+				ImGui::EndCombo();
+			}
+			FImGui::PopComboListViewDropdownStyle(TickContext);
+
+			if (ScratchData && !bPopupOpen)
+			{
+				Context.Widget->ReleaseScratchData(ScratchDataKey);
+			}
+
+			if (PreviewText.Len() > 0)
+			{
+				FImGui::SetItemTooltip(*PreviewText);
+			}
+		}
+
+		if (bModified)
+		{
+			if (StrProperty)
+			{
+				bModified = TrySetPropertyValue(StrProperty, Context.PropertyContainer, ArrayIndex, CurrentValue, Context.OwnerPropertyContainer);
+			}
+			else if (NameProperty)
+			{
+				bModified = TrySetPropertyValue(NameProperty, Context.PropertyContainer, ArrayIndex, FName(CurrentValue), Context.OwnerPropertyContainer);
+			}
+		}
+
+		return true;
+	}
+#endif //#if WITH_METADATA
 
 	// TODO: these should be pooled or stored inside property widget
 	TMap<uint32, FImGuiClassPicker> ClassPickers;
@@ -2858,20 +2888,20 @@ namespace ImGuiPropertyWidget
 			ContentRegionAvailWidth = ImGui::GetContentRegionAvail().x;
 		}
 
-		if (DoesPropertySupportComboWidget(Property))
+		if (DrawEnumWidget(Context, ArrayIndex, bModified, ContentRegionAvailWidth))
 		{
-			if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
-			{
-				ImGui::SetNextItemWidth(FMath::Clamp(ContentRegionAvailWidth, 32.f, 128.f));
-			}
-			bModified = ComboWidget(TickContext, Context.Object, Context.Property, Context.PropertyContainer, ArrayIndex);
 		}
+#if WITH_METADATA
+		else if (DrawComboOptionsWidget(Context, ArrayIndex, bModified, ContentRegionAvailWidth))
+		{
+		}
+#endif
 		else if (const FStrProperty* StrProperty = CastField<FStrProperty>(Property))
 		{
 			const FString& PropertyValue = StrProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
 			if (const char* NewValue = DrawStringWidget(Context, ArrayIndex, PropertyValue, ContentRegionAvailWidth))
 			{
-				bModified = TrySetPropertyValue(StrProperty, Context.PropertyContainer, ArrayIndex, FString(UTF8_TO_TCHAR(NewValue)), Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(StrProperty, Context.PropertyContainer, ArrayIndex, FString(NewValue), Context.OwnerPropertyContainer);
 			}
 		}
 		else if (const FNameProperty* NameProperty = CastField<FNameProperty>(Property))
