@@ -222,7 +222,7 @@ namespace ImGuiPropertyUtils
 					const void* SrcValuePtr = Property->ContainerPtrToValuePtr<void>(PropertyContainer_CDO, ArrayIndex);
 
 					FString ExportedText;
-					Property->ExportText_Direct(ExportedText, SrcValuePtr, nullptr, nullptr, PPF_Copy);
+					Property->ExportText_Direct(ExportedText, SrcValuePtr, SrcValuePtr, nullptr, PPF_Copy);
 					Property->ImportText_Direct(*ExportedText, DestValuePtr, Object, PPF_InstanceSubobjects);
 				}
 				else
@@ -233,7 +233,7 @@ namespace ImGuiPropertyUtils
 						const void* SrcValuePtr = Property->ContainerPtrToValuePtr<void>(PropertyContainer_CDO, Index);
 
 						FString ExportedText;
-						Property->ExportText_Direct(ExportedText, SrcValuePtr, nullptr, nullptr, PPF_Copy);
+						Property->ExportText_Direct(ExportedText, SrcValuePtr, SrcValuePtr, nullptr, PPF_Copy);
 						Property->ImportText_Direct(*ExportedText, DestValuePtr, Object, PPF_InstanceSubobjects);
 					}
 				}
@@ -241,7 +241,7 @@ namespace ImGuiPropertyUtils
 			else
 			{
 				FString ExportedText;
-				Property->ExportText_InContainer(0, ExportedText, PropertyContainer_CDO, nullptr, nullptr, PPF_Copy);
+				Property->ExportText_InContainer(0, ExportedText, PropertyContainer_CDO, PropertyContainer_CDO, nullptr, PPF_Copy);
 				Property->ImportText_InContainer(*ExportedText, PropertyContainer, Object, PPF_InstanceSubobjects);
 			}
 		}
