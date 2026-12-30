@@ -222,8 +222,8 @@ namespace ImGuiPropertyUtils
 					const void* SrcValuePtr = Property->ContainerPtrToValuePtr<void>(PropertyContainer_CDO, ArrayIndex);
 
 					FString ExportedText;
-					Property->ExportText_Direct(ExportedText, SrcValuePtr, nullptr, nullptr, PPF_Copy | PPF_Delimited);
-					Property->ImportText_Direct(*ExportedText, DestValuePtr, Object, PPF_Copy | PPF_Delimited | PPF_InstanceSubobjects);
+					Property->ExportText_Direct(ExportedText, SrcValuePtr, nullptr, nullptr, PPF_Copy);
+					Property->ImportText_Direct(*ExportedText, DestValuePtr, Object, PPF_InstanceSubobjects);
 				}
 				else
 				{
@@ -233,16 +233,16 @@ namespace ImGuiPropertyUtils
 						const void* SrcValuePtr = Property->ContainerPtrToValuePtr<void>(PropertyContainer_CDO, Index);
 
 						FString ExportedText;
-						Property->ExportText_Direct(ExportedText, SrcValuePtr, nullptr, nullptr, PPF_Copy | PPF_Delimited);
-						Property->ImportText_Direct(*ExportedText, DestValuePtr, Object, PPF_Copy | PPF_Delimited | PPF_InstanceSubobjects);
+						Property->ExportText_Direct(ExportedText, SrcValuePtr, nullptr, nullptr, PPF_Copy);
+						Property->ImportText_Direct(*ExportedText, DestValuePtr, Object, PPF_InstanceSubobjects);
 					}
 				}
 			}
 			else
 			{
 				FString ExportedText;
-				Property->ExportText_InContainer(0, ExportedText, PropertyContainer_CDO, nullptr, nullptr, PPF_Copy | PPF_Delimited);
-				Property->ImportText_InContainer(*ExportedText, PropertyContainer, Object, PPF_Copy | PPF_Delimited | PPF_InstanceSubobjects);
+				Property->ExportText_InContainer(0, ExportedText, PropertyContainer_CDO, nullptr, nullptr, PPF_Copy);
+				Property->ImportText_InContainer(*ExportedText, PropertyContainer, Object, PPF_InstanceSubobjects);
 			}
 		}
 		else
@@ -337,6 +337,25 @@ namespace ImGuiPropertyWidget
 	IMGUIWIDGETS_API void  RegisterCustomPropertyTypeLayout(FName PropertyTypeName, FImGuiPropertyTypeCustomization Customization);
 	IMGUIWIDGETS_API void  UnregisterCustomPropertyTypeLayout(FName PropertyTypeName);
 
+	FORCEINLINE const char* GetDefaultPropertyLabel(TNonNullPtr<const FProperty> Property, int32 ArrayIndex)
+	{
+		static char LabelBuffer[128] = { 0 };
+		if (ArrayIndex == INDEX_NONE)
+		{
+			FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s", TCHAR_TO_UTF8(*Property->GetName()));
+		}
+		else if (const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>())
+		{
+			const bool bIsMapKeyProperty = OwnerMapProperty->KeyProp == Property;
+			FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s (%s)", bIsMapKeyProperty ? "Key" : "Value", TCHAR_TO_UTF8(*Property->GetCPPType()));
+		}
+		else
+		{
+			FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "Index [ %i ]", ArrayIndex);
+		}
+		return LabelBuffer;
+	}
+
 	IMGUIWIDGETS_API bool  BeginPropertyHeaderRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
 	IMGUIWIDGETS_API void  BeginPropertyWidgetRow(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex);
 	IMGUIWIDGETS_API void  DrawRowIndent(const FImGuiPropertyDrawContext& Context);
@@ -396,6 +415,105 @@ struct FImGuiPropertyWidget
 	IMGUIWIDGETS_API void SetObject(UObject* Object);
 	IMGUIWIDGETS_API bool Draw(FImGuiTickContext* Context, const char* Label);
 
+	struct FScratchDataKey
+	{
+		const FProperty* Property = nullptr;
+		const void* PropertyContainer = nullptr;
+		int32 ArrayIndex = 0;
+
+		friend bool operator==(const FScratchDataKey& LHS, const FScratchDataKey& RHS)
+		{
+			return LHS.Property == RHS.Property && LHS.PropertyContainer == RHS.PropertyContainer && LHS.ArrayIndex == RHS.ArrayIndex;
+		}
+
+		friend uint32 GetTypeHash(const FScratchDataKey& Key)
+		{
+			return HashCombine(HashCombine(GetTypeHash(Key.Property), GetTypeHash(Key.PropertyContainer)), GetTypeHash(Key.ArrayIndex));
+		}
+	};
+
+	struct FScratchData
+	{
+		void* Ptr = nullptr;
+		void (*CleanupFunc)(void*) = nullptr;
+		uint8 InlineStorage[64];
+
+		void Release()
+		{
+			if (CleanupFunc)
+			{
+				CleanupFunc(Ptr);
+			}
+			if (IsHeapAllocated())
+			{
+				FMemory::Free(Ptr);
+			}
+		}
+
+		bool IsHeapAllocated() const
+		{
+			if (Ptr >= std::begin(InlineStorage) && Ptr < std::end(InlineStorage))
+			{
+				return false;
+			}
+			return true;
+		}
+	};
+
+	template <typename T>
+	FORCEINLINE T* GetScratchData(FScratchDataKey Key)
+	{
+		auto* ExistingData = WidgetScratchData.Find(Key);
+		if (ExistingData)
+		{
+			return (T*)ExistingData->Ptr;
+		}
+		return nullptr;
+	}
+
+	template <typename T>
+	FORCEINLINE T* AllocateScratchData(FScratchDataKey Key, const T& Value = {})
+	{
+		static_assert(TIsTrivial<T>::Value);
+		return AllocateScratchData<T>(Key, Value, nullptr);
+	}
+
+	template <typename T>
+	FORCEINLINE T* AllocateScratchData(FScratchDataKey Key, const T& Value, void (*ReleaseFunc)(void*))
+	{
+		check(TIsTrivial<FImGuiPropertyDrawContext>::Value || ReleaseFunc != nullptr);
+
+		auto* ExistingData = WidgetScratchData.Find(Key);
+		if (!ExistingData)
+		{
+			ExistingData = &WidgetScratchData.Add(Key, FScratchData{});
+			uint8* RawPtr = ExistingData->InlineStorage;
+			RawPtr = Align(RawPtr, alignof(T));
+			if (RawPtr + sizeof(T) > std::end(ExistingData->InlineStorage))
+			{
+				RawPtr = (uint8*)FMemory::Malloc(sizeof(T), alignof(T));
+			}
+			ExistingData->Ptr = new(RawPtr) T(Value);
+			ExistingData->CleanupFunc = ReleaseFunc;
+		}
+
+		return (T*)ExistingData->Ptr;
+	}
+
+	FORCEINLINE void ReleaseScratchData(FScratchDataKey Key)
+	{
+		WidgetScratchDataPendingDelete.AddUnique(Key);
+	}
+
+	FORCEINLINE void ClearScratchData()
+	{
+		for (auto& ScratchDataPair : WidgetScratchData)
+		{
+			ScratchDataPair.Value.Release();
+		}
+		WidgetScratchData.Reset();
+	}
+
 	struct FPropertyCategory
 	{
 		FAnsiString Name;
@@ -408,4 +526,7 @@ struct FImGuiPropertyWidget
 	TArray<FPropertyCategory> Categories;
 
 	TWeakObjectPtr<UObject> ObjectPtr;
+
+	TMap<FScratchDataKey, FScratchData> WidgetScratchData;
+	TArray<FScratchDataKey> WidgetScratchDataPendingDelete;
 };

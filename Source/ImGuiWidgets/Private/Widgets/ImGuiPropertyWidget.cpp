@@ -1307,6 +1307,8 @@ void FImGuiPropertyWidget::SetObject(UObject* Object)
 		return;
 	}
 
+	ClearScratchData();
+
 	ObjectPtr = Object;
 	Categories.Reset();
 
@@ -1434,6 +1436,16 @@ bool FImGuiPropertyWidget::Draw(FImGuiTickContext* Context, const char* Label)
 	ImGui::PopStyleColor(8);
 
 	ImGuiPropertyWidgetUtils::FlushPendingOperations();
+
+	for (const auto& ScratchDataKey : WidgetScratchDataPendingDelete)
+	{
+		if (auto* ExistingData = WidgetScratchData.Find(ScratchDataKey))
+		{
+			ExistingData->Release();
+			WidgetScratchData.Remove(ScratchDataKey);
+		}
+	}
+	WidgetScratchDataPendingDelete.Reset();
 
 	return false;
 }
@@ -1978,22 +1990,7 @@ namespace ImGuiPropertyWidget
 			{
 				bShowChildProperties = BeginPropertyHeaderRow(Context, ArrayIndex);
 
-				char LabelBuffer[128] = { 0 };
-				if (ArrayIndex == INDEX_NONE)
-				{
-					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s", TCHAR_TO_UTF8(*Property->GetName()));
-				}
-				else if (const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>())
-				{
-					const bool bIsMapKeyProperty = OwnerMapProperty->KeyProp == Property;
-					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s (%s)", bIsMapKeyProperty ? "Key" : "Value", TCHAR_TO_UTF8(*Property->GetCPPType()));
-				}
-				else
-				{
-					FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "Index [ %i ]", ArrayIndex);
-				}
-
-				FImGui::TextBlock(LabelBuffer);
+				FImGui::TextBlock(GetDefaultPropertyLabel(Property, ArrayIndex));
 			}
 		}
 
@@ -2092,27 +2089,11 @@ namespace ImGuiPropertyWidget
 		BeginPropertyWidgetRow(Context, ArrayIndex);
 
 		const FProperty* Property = Context.Property;
-		char LabelBuffer[128] = { 0 };
-		{
-			if (ArrayIndex == INDEX_NONE)
-			{
-				FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s", TCHAR_TO_UTF8(*Property->GetName()));
-			}
-			else if (const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>())
-			{
-				const bool bIsMapKeyProperty = OwnerMapProperty->KeyProp == Property;
-				FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "%s (%s)", bIsMapKeyProperty ? "Key" : "Value", TCHAR_TO_UTF8(*Property->GetCPPType()));
-			}
-			else
-			{
-				FCStringAnsi::Snprintf(LabelBuffer, sizeof(LabelBuffer), "Index [ %i ]", ArrayIndex);
-			}
-		}
 
 		{
 			FImGuiScopedRevertDisabledState RevertDisabledState{};
 
-			FImGui::TextBlock(LabelBuffer);
+			FImGui::TextBlock(GetDefaultPropertyLabel(Property, ArrayIndex));
 		}
 
 		ImGui::TableSetColumnIndex(1);
@@ -2391,46 +2372,70 @@ namespace ImGuiPropertyWidget
 		return false;
 	}
 
-	template <typename T> struct TCPPToFProperty;
-	template<> struct TCPPToFProperty<uint8>  { using Type = FByteProperty; };
-	template<> struct TCPPToFProperty<uint16> { using Type = FUInt16Property; };
-	template<> struct TCPPToFProperty<uint32> { using Type = FUInt32Property; };
-	template<> struct TCPPToFProperty<uint64> { using Type = FUInt64Property; };
-	template<> struct TCPPToFProperty<int8>	  { using Type = FInt8Property; };
-	template<> struct TCPPToFProperty<int16>  { using Type = FInt16Property; };
-	template<> struct TCPPToFProperty<int32>  { using Type = FIntProperty; };
-	template<> struct TCPPToFProperty<int64>  { using Type = FInt64Property; };
-	template<> struct TCPPToFProperty<float>  { using Type = FFloatProperty; };
-	template<> struct TCPPToFProperty<double> { using Type = FDoubleProperty; };
+	template <typename T> struct TCppToFProperty;
+	template<> struct TCppToFProperty<uint8>  { using Type = FByteProperty; };
+	template<> struct TCppToFProperty<uint16> { using Type = FUInt16Property; };
+	template<> struct TCppToFProperty<uint32> { using Type = FUInt32Property; };
+	template<> struct TCppToFProperty<uint64> { using Type = FUInt64Property; };
+	template<> struct TCppToFProperty<int8>	  { using Type = FInt8Property; };
+	template<> struct TCppToFProperty<int16>  { using Type = FInt16Property; };
+	template<> struct TCppToFProperty<int32>  { using Type = FIntProperty; };
+	template<> struct TCppToFProperty<int64>  { using Type = FInt64Property; };
+	template<> struct TCppToFProperty<float>  { using Type = FFloatProperty; };
+	template<> struct TCppToFProperty<double> { using Type = FDoubleProperty; };
+
+	template <typename T>
+	struct FNumericWidgetScratchData
+	{
+		T Value;
+		T StepSize = 1;
+		T MinValue = 0;
+		T MaxValue = 0;
+	};
 
 	template <typename T>
 	static bool DrawNumericWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, bool& bModified, float ContentRegionAvailWidth)
 	{
-		using TPropertyType = TCPPToFProperty<T>::Type;
+		using TPropertyType = TCppToFProperty<T>::Type;
 		const TPropertyType* NumericProperty = CastField<TPropertyType>(Context.Property);
 		if (!NumericProperty)
 		{
 			return false;
 		}
 
-		T PropertyValue = NumericProperty->GetPropertyValue_InContainer(Context.PropertyContainer, ArrayIndex);
-
+		T PropertyValue;
 		T StepSize = 1;
 		T MinValue = 0;
 		T MaxValue = 0;
-#if WITH_METADATA
-		const FString& ClampMinString = NumericProperty->GetMetaData(IMGUI_FNAME("ClampMin"));
-		if (!ClampMinString.IsEmpty())
-		{
-			TTypeFromString<T>::FromString(MinValue, *ClampMinString);
-		}
 
-		const FString& ClampMaxString = NumericProperty->GetMetaData(IMGUI_FNAME("ClampMax"));
-		if (!ClampMaxString.IsEmpty())
+		FImGuiPropertyWidget* Widget = Context.Widget;
+
+		const FImGuiPropertyWidget::FScratchDataKey ScratchDataKey{ Context.Property, Context.PropertyContainer, ArrayIndex };
+		FNumericWidgetScratchData<T>* ScratchData = Widget->GetScratchData<FNumericWidgetScratchData<T>>(ScratchDataKey);
+		if (ScratchData)
 		{
-			TTypeFromString<T>::FromString(MaxValue, *ClampMaxString);
+			PropertyValue = ScratchData->Value;
+			StepSize = ScratchData->StepSize;
+			MinValue = ScratchData->MinValue;
+			MaxValue = ScratchData->MaxValue;
 		}
+		else
+		{
+			PropertyValue = NumericProperty->GetPropertyValue_InContainer(Context.PropertyContainer, ArrayIndex);
+#if WITH_METADATA
+			const FString& ClampMinString = NumericProperty->GetMetaData(IMGUI_FNAME("ClampMin"));
+			if (!ClampMinString.IsEmpty())
+			{
+				TTypeFromString<T>::FromString(MinValue, *ClampMinString);
+			}
+
+			const FString& ClampMaxString = NumericProperty->GetMetaData(IMGUI_FNAME("ClampMax"));
+			if (!ClampMaxString.IsEmpty())
+			{
+				TTypeFromString<T>::FromString(MaxValue, *ClampMaxString);
+			}
 #endif
+		}
 
 		if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
 		{
@@ -2439,23 +2444,94 @@ namespace ImGuiPropertyWidget
 		ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding, 2.f);
 		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.f);
 		ImGui::PushStyleColor(ImGuiCol_Text, 0xffffffff);
-		bModified = FImGui::SpinBox("##SpinBox", PropertyValue, FImGui::GetSpinBoxStyle(), StepSize, MinValue, MaxValue);
-		if (bModified)
-		{
-			NumericProperty->SetPropertyValue_InContainer(Context.PropertyContainer, PropertyValue, ArrayIndex);
-		}
+		bool bChanged = FImGui::SpinBox("##Numeric", PropertyValue, FImGui::GetSpinBoxStyle(), StepSize, MinValue, MaxValue);
 		ImGui::PopStyleVar(2);
 		ImGui::PopStyleColor();
+
+		// TODO: this should be `ImGui::IsItemActivated` but due to how activation works for SpinBox widget it fires deactivation when clicked
+		// This is probably the same issue when using "IO.ConfigDragClickToInputText=true" with DragScalar
+		if (ImGui::IsItemActive() && !ScratchData)
+		{
+			auto WidgetData = Widget->AllocateScratchData<FNumericWidgetScratchData<T>>(ScratchDataKey);
+			WidgetData->Value = PropertyValue;
+			WidgetData->StepSize = StepSize;
+			WidgetData->MinValue = MinValue;
+			WidgetData->MaxValue = MaxValue;
+		}
+		else if (ScratchData)
+		{
+			ScratchData->Value = PropertyValue;
+		}
+
+		if (ImGui::IsItemDeactivatedAfterEdit())
+		{
+			bModified = true;
+			Widget->ReleaseScratchData(ScratchDataKey);
+		}
+		else if (ImGui::IsItemDeactivated())
+		{
+			// TODO: We should not have to compare value here but due to how spinbox handles increments (using mouse scroll) it doesn't fire deactivate+modified correctly
+			// We do not receive `IsItemDeactivatedAfterEdit` in this case :(
+			T OriginalValue = NumericProperty->GetPropertyValue_InContainer(Context.PropertyContainer, ArrayIndex);
+			if (ScratchData && ScratchData->Value != OriginalValue)
+			{
+				bModified = true;
+			}
+			Widget->ReleaseScratchData(ScratchDataKey);
+		}
+
+		if (bModified)
+		{
+			bModified = TrySetPropertyValue(NumericProperty, Context.PropertyContainer, ArrayIndex, PropertyValue, Context.OwnerPropertyContainer);
+		}
 
 		return true;
 	}
 
-	static const char* DrawStringWidget(const FString& Value, float ContentRegionAvailWidth)
+	struct FStringWidgetScratchData
 	{
-		static char StringBuffer[128];
+		TArray<char> StringBuffer;
+	};
 
-		FAnsiString ValueANSI = TCHAR_TO_UTF8(*Value);
-		FMemory::Memcpy(StringBuffer, *ValueANSI, ValueANSI.Len() + 1);
+	static int32 StringWidget_TextInputCallback(ImGuiInputTextCallbackData* CallbackData)
+	{
+		if (CallbackData->EventFlag == ImGuiInputTextFlags_CallbackResize)
+		{
+			FStringWidgetScratchData* ScratchData = (FStringWidgetScratchData*)CallbackData->UserData;
+			ScratchData->StringBuffer.SetNumZeroed(CallbackData->BufSize);
+
+			CallbackData->Buf = ScratchData->StringBuffer.GetData();
+			CallbackData->BufSize = ScratchData->StringBuffer.Num();
+		}
+		return 0;
+	}
+
+	static void StringWidget_ScratchDataCleanup(void* Ptr)
+	{
+		FStringWidgetScratchData* ScratchData = (FStringWidgetScratchData*)Ptr;
+		ScratchData->~FStringWidgetScratchData();
+	}
+
+	static const char* DrawStringWidget(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, const FString& Value, float ContentRegionAvailWidth)
+	{
+		// shared for widgets not currently being modified
+		static FStringWidgetScratchData InactiveStateScratchData;
+
+		FImGuiPropertyWidget* Widget = Context.Widget;
+
+		const FImGuiPropertyWidget::FScratchDataKey ScratchDataKey{Context.Property, Context.PropertyContainer, ArrayIndex };
+		FStringWidgetScratchData* ScratchData = Widget->GetScratchData<FStringWidgetScratchData>(ScratchDataKey);
+		if (!ScratchData)
+		{
+			ScratchData = &InactiveStateScratchData;
+
+			FAnsiString ValueANSI = TCHAR_TO_UTF8(*Value);
+			if ((ValueANSI.Len() + 1) > ScratchData->StringBuffer.Num())
+			{
+				ScratchData->StringBuffer.SetNumZeroed(ValueANSI.Len() * 2);
+			}
+			FMemory::Memcpy(ScratchData->StringBuffer.GetData(), *ValueANSI, ValueANSI.Len() + 1);
+		}
 
 		if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
 		{
@@ -2464,11 +2540,27 @@ namespace ImGuiPropertyWidget
 		ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding, 4.5f);
 		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.f);
 		ImGui::PushStyleColor(ImGuiCol_Text, 0xffffffff);
-		bool bModified = FImGui::EditableTextBox("##String", nullptr, StringBuffer, sizeof(StringBuffer));
+		FImGui::EditableTextBox("##String", nullptr, ScratchData->StringBuffer.GetData(), ScratchData->StringBuffer.NumBytes(), ImGuiInputTextFlags_CallbackResize, &StringWidget_TextInputCallback, ScratchData);
 		ImGui::PopStyleVar(2);
 		ImGui::PopStyleColor();
 
-		return bModified ? StringBuffer : nullptr;
+		if (ImGui::IsItemActivated())
+		{
+			auto WidgetData = Widget->AllocateScratchData<FStringWidgetScratchData>(ScratchDataKey, *ScratchData, StringWidget_ScratchDataCleanup);
+			ensureAlways(WidgetData);
+		}
+
+		if (ImGui::IsItemDeactivatedAfterEdit())
+		{
+			Widget->ReleaseScratchData(ScratchDataKey);
+			return ScratchData->StringBuffer.GetData();
+		}
+		else if (ImGui::IsItemDeactivated())
+		{
+			Widget->ReleaseScratchData(ScratchDataKey);
+		}
+
+		return nullptr;
 	}
 
 	// TODO: these should be pooled or stored inside property widget
@@ -2754,8 +2846,6 @@ namespace ImGuiPropertyWidget
 
 		bool bModified = false;
 
-		static char StringBuffer[128] = { 0 };
-
 		FImGuiTickContext* TickContext = Context.TickContext;
 		const FProperty* Property = Context.Property;
 		void* Container = Context.PropertyContainer;
@@ -2776,25 +2866,25 @@ namespace ImGuiPropertyWidget
 		else if (const FStrProperty* StrProperty = CastField<FStrProperty>(Property))
 		{
 			const FString& PropertyValue = StrProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
-			if (const char* NewValue = DrawStringWidget(PropertyValue, ContentRegionAvailWidth))
+			if (const char* NewValue = DrawStringWidget(Context, ArrayIndex, PropertyValue, ContentRegionAvailWidth))
 			{
-				StrProperty->SetPropertyValue_InContainer(Container, UTF8_TO_TCHAR(NewValue), ArrayIndex);
+				bModified = TrySetPropertyValue(StrProperty, Context.PropertyContainer, ArrayIndex, FString(UTF8_TO_TCHAR(NewValue)), Context.OwnerPropertyContainer);
 			}
 		}
 		else if (const FNameProperty* NameProperty = CastField<FNameProperty>(Property))
 		{
 			FName PropertyValue = NameProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
-			if (const char* NewValue = DrawStringWidget(PropertyValue.ToString(), ContentRegionAvailWidth))
+			if (const char* NewValue = DrawStringWidget(Context, ArrayIndex, PropertyValue.ToString(), ContentRegionAvailWidth))
 			{
-				NameProperty->SetPropertyValue_InContainer(Container, FName(NewValue), ArrayIndex);
+				bModified = TrySetPropertyValue(NameProperty, Context.PropertyContainer, ArrayIndex, FName(NewValue), Context.OwnerPropertyContainer);
 			}
 		}
 		else if (const FTextProperty* TextProperty = CastField<FTextProperty>(Property))
 		{
 			FText PropertyValue = TextProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
-			if (const char* NewValue = DrawStringWidget(PropertyValue.ToString(), ContentRegionAvailWidth))
+			if (const char* NewValue = DrawStringWidget(Context, ArrayIndex, PropertyValue.ToString(), ContentRegionAvailWidth))
 			{
-				TextProperty->SetPropertyValue_InContainer(Container, FText::FromString(NewValue), ArrayIndex);
+				bModified = TrySetPropertyValue(TextProperty, Context.PropertyContainer, ArrayIndex, FText::FromString(NewValue), Context.OwnerPropertyContainer);
 			}
 		}
 		else if (DrawNumericWidget<uint8>(Context, ArrayIndex, bModified, ContentRegionAvailWidth)	||
@@ -2819,7 +2909,7 @@ namespace ImGuiPropertyWidget
 			bModified = FImGui::CheckBox(TickContext, "##Bool", &Value, FImGui::GetCheckBoxStyle());
 			if (bModified)
 			{
-				BoolProperty->SetPropertyValue_InContainer(Container, Value, ArrayIndex);
+				bModified = TrySetPropertyValue(BoolProperty, Context.PropertyContainer, ArrayIndex, Value, Context.OwnerPropertyContainer);
 			}
 		}
 		else if (DrawClassPicker(Context, ArrayIndex, bModified, ContentRegionAvailWidth))
