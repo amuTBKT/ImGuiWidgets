@@ -16,6 +16,11 @@
 #include "Widgets/Notifications/SNotificationList.h"
 #include "Framework/Notifications/NotificationManager.h"
 
+#if WITH_EDITOR
+#include "Editor.h"
+#include "ScopedTransaction.h"
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////////////////////////////
 
 namespace ImGuiPropertyWidgetUtils
@@ -46,6 +51,58 @@ namespace ImGuiPropertyWidgetUtils
 		}
 
 		bool bRevertDisabledState = false;
+	};
+
+	struct FPropertyEditScope
+	{
+		FPropertyEditScope(TNonNullPtr<UObject> InObject, TNonNullPtr<const FProperty> InProperty, EPropertyChangeType::Type ChangeType, bool bShouldTransact = true)
+			: Object(InObject)
+			, Property(const_cast<FProperty*>(InProperty.Get()))
+		{
+#if WITH_EDITOR
+			if (bShouldTransact && GEditor && GEditor->CanTransact() && ensure(!GIsTransacting))
+			{
+				FText ChangeDescription;
+				switch (ChangeType)
+				{
+					case EPropertyChangeType::ArrayAdd: ChangeDescription = NSLOCTEXT("UnrealEd", "AddChild", "Add Child"); break;
+					case EPropertyChangeType::ArrayRemove: ChangeDescription = NSLOCTEXT("UnrealEd", "DeleteChild", "Delete Child"); break;
+					case EPropertyChangeType::ArrayClear: ChangeDescription = NSLOCTEXT("UnrealEd", "ClearChildren", "Clear Children"); break;
+					case EPropertyChangeType::ValueSet:
+					{
+						ChangeDescription = FText::Format(NSLOCTEXT("PropertyEditor", "EditPropertyTransaction", "Edit {0}"), FText::FromString(*Property->GetName()));
+					}break;
+					case EPropertyChangeType::Duplicate: ChangeDescription = NSLOCTEXT("UnrealEd", "DuplicateChild", "Duplicate Child"); break;
+					case EPropertyChangeType::ArrayMove: ChangeDescription = NSLOCTEXT("UnrealEd", "MoveRow", "Move Row"); break;
+					default: ChangeDescription = FText::FromString("Unspecified"); break;
+				};
+
+				TransactionId = GEditor->BeginTransaction(TEXT("ImGuiPropertyWidget"), ChangeDescription, InObject);
+				ensureAlways(TransactionId != INDEX_NONE);
+			}
+
+			Object->PreEditChange(Property);
+			Object->Modify();
+#endif
+		}
+
+		~FPropertyEditScope()
+		{
+#if WITH_EDITOR
+			FPropertyChangedEvent PropertyChangedEvent(Property, PropertyChangeType);
+			Object->PostEditChangeProperty(PropertyChangedEvent);
+
+			if (TransactionId != INDEX_NONE)
+			{
+				GEditor->EndTransaction();
+			}
+#endif
+		}
+
+		UObject* Object = nullptr;
+		FProperty* Property = nullptr;
+		EPropertyChangeType::Type PropertyChangeType = EPropertyChangeType::Unspecified;
+		int32 TransactionId = INDEX_NONE;
 	};
 
 	void ShowError(const FText& ErrorText)
@@ -181,6 +238,9 @@ namespace ImGuiPropertyWidgetUtils
 				{
 					OldIndex += 1;
 				}
+
+				FPropertyEditScope PropertyEditScope{ OuterObject, Property, EPropertyChangeType::ArrayMove };
+
 				ArrayHelper.InsertValues(NewIndex);
 
 				// copy and remove old element
@@ -189,10 +249,13 @@ namespace ImGuiPropertyWidgetUtils
 			}break;
 			case EOperationType::Insert:
 			{
+				FPropertyEditScope PropertyEditScope{ OuterObject, Property, EPropertyChangeType::ArrayAdd }; // no EPropertyChangeType::ArrayInsert
 				ArrayHelper.InsertValues(IndexA);
 			}break;
 			case EOperationType::Duplicate:
 			{
+				FPropertyEditScope PropertyEditScope{ OuterObject, Property, EPropertyChangeType::Duplicate };
+
 				ArrayHelper.InsertValues(IndexA);
 
 				FString ExportedText;
@@ -201,10 +264,12 @@ namespace ImGuiPropertyWidgetUtils
 			}break;
 			case EOperationType::Delete:
 			{
+				FPropertyEditScope PropertyEditScope{ OuterObject, Property, EPropertyChangeType::ArrayRemove };
 				ArrayHelper.RemoveValues(IndexA);
 			}break;
 			case EOperationType::Clear:
 			{
+				FPropertyEditScope PropertyEditScope{ OuterObject, Property, EPropertyChangeType::ArrayClear };
 				ArrayHelper.EmptyValues();
 			}break;
 			default: checkNoEntry(); break;
@@ -224,15 +289,18 @@ namespace ImGuiPropertyWidgetUtils
 				}
 				else
 				{
+					FPropertyEditScope PropertyEditScope{ OuterObject, Property, EPropertyChangeType::ArrayAdd };
 					SetHelper.AddElement(DefaultElementValue);
 				}
 			}break;
 			case EOperationType::Clear:
 			{
+				FPropertyEditScope PropertyEditScope{ OuterObject, Property, EPropertyChangeType::ArrayClear };
 				SetHelper.EmptyElements();
 			}break;
 			case EOperationType::Delete:
 			{
+				FPropertyEditScope PropertyEditScope{ OuterObject, Property, EPropertyChangeType::ArrayRemove };
 				SetHelper.RemoveAt(IndexA);
 			}break;
 			default: checkNoEntry(); break;
@@ -252,15 +320,18 @@ namespace ImGuiPropertyWidgetUtils
 				}
 				else
 				{
+					FPropertyEditScope PropertyEditScope{ OuterObject, Property, EPropertyChangeType::ArrayAdd };
 					MapHelper.AddPair(DefaultKeyValue, GetPropertyDefaultValue(MapProperty->ValueProp));
 				}
 			}break;
 			case EOperationType::Clear:
 			{
+				FPropertyEditScope PropertyEditScope{ OuterObject, Property, EPropertyChangeType::ArrayClear };
 				MapHelper.EmptyValues();
 			}break;
 			case EOperationType::Delete:
 			{
+				FPropertyEditScope PropertyEditScope{ OuterObject, Property, EPropertyChangeType::ArrayRemove };
 				MapHelper.RemoveAt(IndexA);
 			}break;
 			default: checkNoEntry(); break;
@@ -272,10 +343,12 @@ namespace ImGuiPropertyWidgetUtils
 			{
 			case EOperationType::Insert:
 			{
+				FPropertyEditScope PropertyEditScope{ OuterObject, Property, EPropertyChangeType::ValueSet };
 				OptionalProperty->MarkSetAndGetInitializedValuePointerToReplace(Container);
 			}break;
 			case EOperationType::Clear:
 			{
+				FPropertyEditScope PropertyEditScope{ OuterObject, Property, EPropertyChangeType::ValueSet };
 				OptionalProperty->MarkUnset(Container);
 			}break;
 			default: checkNoEntry(); break;
@@ -371,7 +444,15 @@ namespace ImGuiPropertyWidgetUtils
 
 		for (const auto& Operation : PendingPropertyResetOperations)
 		{
-			ResetProperty(Operation.OuterObject, Operation.Property, Operation.PropertyContainer, Operation.PropertyContainer_CDO, Operation.ArrayIndex);
+#if WITH_EDITOR
+			FScopedTransaction Transaction(NSLOCTEXT("PropertyEditor", "ResetToDefault", "Reset to Default"));
+#endif
+
+			{
+				FPropertyEditScope PropertyEditScope{Operation.OuterObject, Operation.Property, EPropertyChangeType::ValueSet, false};
+
+				ResetProperty(Operation.OuterObject, Operation.Property, Operation.PropertyContainer, Operation.PropertyContainer_CDO, Operation.ArrayIndex);
+			}
 
 			// clear map value property if using the same row
 			if (const FMapProperty* OwnerMapProperty = Operation.Property->GetOwner<FMapProperty>())
@@ -379,7 +460,12 @@ namespace ImGuiPropertyWidgetUtils
 				if (OwnerMapProperty->KeyProp == Operation.Property)
 				{
 					const bool bResetValueProperty = !OwnerMapProperty->KeyProp->IsA<FStructProperty>() || IsSoftClassPathProperty(OwnerMapProperty->KeyProp);
-					ResetProperty(Operation.OuterObject, OwnerMapProperty->ValueProp, Operation.PropertyContainer, Operation.PropertyContainer_CDO, Operation.ArrayIndex);
+					if (bResetValueProperty)
+					{
+						FPropertyEditScope PropertyEditScope{ Operation.OuterObject, OwnerMapProperty->ValueProp, EPropertyChangeType::ValueSet, false };
+
+						ResetProperty(Operation.OuterObject, OwnerMapProperty->ValueProp, Operation.PropertyContainer, Operation.PropertyContainer_CDO, Operation.ArrayIndex);
+					}
 				}
 			}
 		}
@@ -1360,11 +1446,14 @@ namespace ImGuiPropertyUtils
 		return *ExistingValue;
 	}
 
-	bool TrySetPropertyValueVoidPtr(const FProperty* Property, void* PropertyContainer, int32 ArrayIndex, const void* Value, const void* OwnerPropertyContainer)
+	bool TrySetPropertyValueVoidPtr(UObject* Object, const FProperty* Property, void* PropertyContainer, int32 ArrayIndex, const void* Value, const void* OwnerPropertyContainer)
 	{
 		if (CanSetPropertyValue(Property, Value, OwnerPropertyContainer))
 		{
+			ImGuiPropertyWidgetUtils::FPropertyEditScope PropertyEditScope{ Object, Property, EPropertyChangeType::ValueSet };
+
 			Property->SetSingleValue_InContainer(PropertyContainer, Value, ArrayIndex);
+
 			return true;
 		}
 		else
@@ -1375,12 +1464,15 @@ namespace ImGuiPropertyUtils
 	}
 
 	template <typename TPropertyType, typename TValueType>
-	bool TrySetPropertyValue(const TPropertyType* Property, void* PropertyContainer, int32 ArrayIndex, const TValueType& Value, const void* OwnerPropertyContainer)
+	bool TrySetPropertyValue(UObject* Object, const TPropertyType* Property, void* PropertyContainer, int32 ArrayIndex, const TValueType& Value, const void* OwnerPropertyContainer)
 	{
 		static_assert(std::is_same_v<typename TPropertyType::TCppType, TValueType>);
 		if (CanSetPropertyValue(Property, &Value, OwnerPropertyContainer))
 		{
+			ImGuiPropertyWidgetUtils::FPropertyEditScope PropertyEditScope{ Object, Property, EPropertyChangeType::ValueSet };
+
 			Property->SetPropertyValue_InContainer(PropertyContainer, Value, ArrayIndex);
+
 			return true;
 		}
 		else
@@ -2343,7 +2435,7 @@ namespace ImGuiPropertyWidget
 
 		if (bModified)
 		{
-			bModified = TrySetPropertyValue(NumericProperty, Context.PropertyContainer, ArrayIndex, PropertyValue, Context.OwnerPropertyContainer);
+			bModified = TrySetPropertyValue(Context.Object, NumericProperty, Context.PropertyContainer, ArrayIndex, PropertyValue, Context.OwnerPropertyContainer);
 		}
 
 		return true;
@@ -2457,11 +2549,11 @@ namespace ImGuiPropertyWidget
 		{
 			if (EnumProperty)
 			{
-				bModified = TrySetPropertyValueVoidPtr(EnumProperty, Context.PropertyContainer, ArrayIndex, &SelectedIndex, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValueVoidPtr(Context.Object, EnumProperty, Context.PropertyContainer, ArrayIndex, &SelectedIndex, Context.OwnerPropertyContainer);
 			}
 			else if (ByteProperty)
 			{
-				bModified = TrySetPropertyValueVoidPtr(ByteProperty, Context.PropertyContainer, ArrayIndex, &SelectedIndex, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValueVoidPtr(Context.Object, ByteProperty, Context.PropertyContainer, ArrayIndex, &SelectedIndex, Context.OwnerPropertyContainer);
 			}
 		}
 
@@ -2612,11 +2704,11 @@ namespace ImGuiPropertyWidget
 		{
 			if (StrProperty)
 			{
-				bModified = TrySetPropertyValue(StrProperty, Context.PropertyContainer, ArrayIndex, CurrentValue, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context.Object, StrProperty, Context.PropertyContainer, ArrayIndex, CurrentValue, Context.OwnerPropertyContainer);
 			}
 			else if (NameProperty)
 			{
-				bModified = TrySetPropertyValue(NameProperty, Context.PropertyContainer, ArrayIndex, FName(CurrentValue), Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context.Object, NameProperty, Context.PropertyContainer, ArrayIndex, FName(CurrentValue), Context.OwnerPropertyContainer);
 			}
 		}
 
@@ -2716,21 +2808,21 @@ namespace ImGuiPropertyWidget
 			if (ObjectProperty)
 			{
 				TObjectPtr<UObject> NewValue = CurrentAsset.LoadSynchronous();
-				bModified = TrySetPropertyValue(ObjectProperty, Context.PropertyContainer, ArrayIndex, NewValue, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context.Object, ObjectProperty, Context.PropertyContainer, ArrayIndex, NewValue, Context.OwnerPropertyContainer);
 			}
 			else if (SoftObjectProperty)
 			{
-				bModified = TrySetPropertyValue(SoftObjectProperty, Context.PropertyContainer, ArrayIndex, CurrentAsset, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context.Object, SoftObjectProperty, Context.PropertyContainer, ArrayIndex, CurrentAsset, Context.OwnerPropertyContainer);
 			}
 			else if (WeakObjectProperty)
 			{
 				FWeakObjectPtr NewValue = CurrentAsset.LoadSynchronous();
-				bModified = TrySetPropertyValue(WeakObjectProperty, Context.PropertyContainer, ArrayIndex, NewValue, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context.Object, WeakObjectProperty, Context.PropertyContainer, ArrayIndex, NewValue, Context.OwnerPropertyContainer);
 			}
 			else if (IsSoftObjectPathProperty(Context.Property))
 			{
 				FSoftObjectPath NewValue = CurrentAsset.ToSoftObjectPath();
-				bModified = TrySetPropertyValueVoidPtr(Context.Property, Context.PropertyContainer, ArrayIndex, &NewValue, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValueVoidPtr(Context.Object, Context.Property, Context.PropertyContainer, ArrayIndex, &NewValue, Context.OwnerPropertyContainer);
 			}
 			else
 				checkNoEntry();
@@ -2870,17 +2962,17 @@ namespace ImGuiPropertyWidget
 			if (ClassProperty)
 			{
 				TObjectPtr<UObject> NewValue = CurrentAsset.LoadSynchronous();
-				bModified = TrySetPropertyValue(ClassProperty, Context.PropertyContainer, ArrayIndex, NewValue, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context.Object, ClassProperty, Context.PropertyContainer, ArrayIndex, NewValue, Context.OwnerPropertyContainer);
 			}
 			else if (SoftClassProperty)
 			{
-				bModified = TrySetPropertyValue(SoftClassProperty, Context.PropertyContainer, ArrayIndex, CurrentAsset, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context.Object, SoftClassProperty, Context.PropertyContainer, ArrayIndex, CurrentAsset, Context.OwnerPropertyContainer);
 
 			}
 			else if (bIsSoftClassPathProperty)
 			{
 				FSoftClassPath NewValue = CurrentAsset.ToSoftObjectPath().ToString();
-				bModified = TrySetPropertyValueVoidPtr(Context.Property, Context.PropertyContainer, ArrayIndex, &NewValue, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValueVoidPtr(Context.Object, Context.Property, Context.PropertyContainer, ArrayIndex, &NewValue, Context.OwnerPropertyContainer);
 			}
 			else if (bIsInstancedObjectProperty)
 			{
@@ -2889,7 +2981,7 @@ namespace ImGuiPropertyWidget
 				if (Class)
 				{
 					TObjectPtr<UObject> NewValue = NewObject<UObject>(Context.Object, Class);
-					bModified = TrySetPropertyValue(ObjectProperty, Context.PropertyContainer, ArrayIndex, NewValue, Context.OwnerPropertyContainer);
+					bModified = TrySetPropertyValue(Context.Object, ObjectProperty, Context.PropertyContainer, ArrayIndex, NewValue, Context.OwnerPropertyContainer);
 				}
 			}
 		}
@@ -2929,7 +3021,7 @@ namespace ImGuiPropertyWidget
 			const FString& PropertyValue = StrProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
 			if (const char* NewValue = DrawStringWidget(Context, ArrayIndex, PropertyValue, ContentRegionAvailWidth))
 			{
-				bModified = TrySetPropertyValue(StrProperty, Context.PropertyContainer, ArrayIndex, FString(NewValue), Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context.Object, StrProperty, Context.PropertyContainer, ArrayIndex, FString(NewValue), Context.OwnerPropertyContainer);
 			}
 		}
 		else if (const FNameProperty* NameProperty = CastField<FNameProperty>(Property))
@@ -2937,7 +3029,7 @@ namespace ImGuiPropertyWidget
 			FName PropertyValue = NameProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
 			if (const char* NewValue = DrawStringWidget(Context, ArrayIndex, PropertyValue.ToString(), ContentRegionAvailWidth))
 			{
-				bModified = TrySetPropertyValue(NameProperty, Context.PropertyContainer, ArrayIndex, FName(NewValue), Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context.Object, NameProperty, Context.PropertyContainer, ArrayIndex, FName(NewValue), Context.OwnerPropertyContainer);
 			}
 		}
 		else if (const FTextProperty* TextProperty = CastField<FTextProperty>(Property))
@@ -2945,7 +3037,7 @@ namespace ImGuiPropertyWidget
 			FText PropertyValue = TextProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
 			if (const char* NewValue = DrawStringWidget(Context, ArrayIndex, PropertyValue.ToString(), ContentRegionAvailWidth))
 			{
-				bModified = TrySetPropertyValue(TextProperty, Context.PropertyContainer, ArrayIndex, FText::FromString(NewValue), Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context.Object, TextProperty, Context.PropertyContainer, ArrayIndex, FText::FromString(NewValue), Context.OwnerPropertyContainer);
 			}
 		}
 		else if (DrawNumericWidget<uint8>(Context, ArrayIndex, bModified, ContentRegionAvailWidth)	||
@@ -2966,7 +3058,7 @@ namespace ImGuiPropertyWidget
 			bModified = FImGui::CheckBox(TickContext, "##Bool", &Value, FImGui::GetCheckBoxStyle());
 			if (bModified)
 			{
-				bModified = TrySetPropertyValue(BoolProperty, Context.PropertyContainer, ArrayIndex, Value, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context.Object, BoolProperty, Context.PropertyContainer, ArrayIndex, Value, Context.OwnerPropertyContainer);
 			}
 		}
 		else if (DrawClassPicker(Context, ArrayIndex, bModified, ContentRegionAvailWidth))
