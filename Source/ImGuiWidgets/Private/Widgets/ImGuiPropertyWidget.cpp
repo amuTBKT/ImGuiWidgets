@@ -2542,7 +2542,7 @@ namespace ImGuiPropertyWidget
 		}
 
 		const char* DisplayText = ImGuiPropertyWidgetUtils::GetEnumDisplayText(EnumClass, SelectedIndex);
-		SetNextWidgetSize((DisplayText ? ImGui::CalcTextSize(DisplayText).x : 0.f) + 30.f, ContentRegionAvailWidth);
+		SetNextWidgetSize((DisplayText ? ImGui::CalcTextSize(DisplayText).x : 0.f) + 40.f, ContentRegionAvailWidth);
 
 		bModified = ImGuiPropertyWidgetUtils::EnumWidget(Context.TickContext, EnumClass, SelectedIndex);
 		if (bModified)
