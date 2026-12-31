@@ -2624,7 +2624,7 @@ namespace ImGuiPropertyWidget
 			const FImGuiPropertyWidget::FScratchDataKey ScratchDataKey{ Context.Property, Context.PropertyContainer, ArrayIndex };
 			FComboOptionsWidgetScratchData* ScratchData = nullptr;
 
-			SetNextWidgetSize(ImGui::CalcTextSize(*PreviewText).x + 30.f, ContentRegionAvailWidth);
+			SetNextWidgetSize(ImGui::CalcTextSize(*PreviewText).x + 40.f, ContentRegionAvailWidth);
 
 			FImGui::PushComboListViewDropdownStyle(TickContext, /*bNormalDropdown=*/false);
 			bool bPopupOpen = FImGui::BeginCombo(TickContext, "##ComboBox", *PreviewText, FImGui::GetComboButtonStyle());
