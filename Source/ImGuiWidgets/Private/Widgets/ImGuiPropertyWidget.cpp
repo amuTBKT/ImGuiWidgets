@@ -760,7 +760,10 @@ namespace ImGuiPropertyWidgetUtils
 		}
 		else if (ImGuiPropertyWidget::DrawPropertyHeaderRow(Context, ArrayIndex))
 		{
-			ImGuiPropertyWidget::DrawStructPropertyInner(Context, ArrayIndex);
+			if (PropertyCustomization && PropertyCustomization->GetSortedChildProperties)
+				ImGuiPropertyWidget::DrawStructPropertyInner(Context, ArrayIndex, PropertyCustomization->GetSortedChildProperties(Context, ArrayIndex));
+			else
+				ImGuiPropertyWidget::DrawStructPropertyInner(Context, ArrayIndex);
 		}
 	}
 
@@ -783,7 +786,10 @@ namespace ImGuiPropertyWidgetUtils
 		}
 		else if (ImGuiPropertyWidget::DrawPropertyHeaderRow(Context, ArrayIndex))
 		{
-			ImGuiPropertyWidget::DrawObjectPropertyInner(Context, ArrayIndex);
+			if (PropertyCustomization && PropertyCustomization->GetSortedChildProperties)
+				ImGuiPropertyWidget::DrawObjectPropertyInner(Context, ArrayIndex, PropertyCustomization->GetSortedChildProperties(Context, ArrayIndex));
+			else
+				ImGuiPropertyWidget::DrawObjectPropertyInner(Context, ArrayIndex);
 		}
 	}
 
@@ -969,7 +975,16 @@ namespace ImGuiPropertyWidgetUtils
 
 			ImGui::TableSetColumnIndex(2);
 			{
-				if (ImGuiPropertyWidget::DrawResetIcon(KeyPropContext, ArrayIndex))
+				KeyPropContext.RowHeight = FMath::Max(ValuePropContext.RowHeight, KeyPropContext.RowHeight);
+				ValuePropContext.RowHeight = KeyPropContext.RowHeight;
+
+				if (IsPropertyIdentical(KeyPropContext.Property, KeyPropContext.PropertyContainer, KeyPropContext.PropertyContainer_CDO, 0))
+				{
+					if (ImGuiPropertyWidget::DrawResetIcon(ValuePropContext, ArrayIndex))
+					{
+					}
+				}
+				else if (ImGuiPropertyWidget::DrawResetIcon(KeyPropContext, ArrayIndex))
 				{
 				}
 			}
@@ -977,9 +992,19 @@ namespace ImGuiPropertyWidgetUtils
 			if (bShowChildProperties)
 			{
 				if (ValueStructProperty)
-					ImGuiPropertyWidget::DrawStructPropertyInner(ValuePropContext, ArrayIndex);
+				{
+					if (PropertyCustomization && PropertyCustomization->GetSortedChildProperties)
+						ImGuiPropertyWidget::DrawStructPropertyInner(ValuePropContext, ArrayIndex, PropertyCustomization->GetSortedChildProperties(ValuePropContext, ArrayIndex));
+					else
+						ImGuiPropertyWidget::DrawStructPropertyInner(ValuePropContext, ArrayIndex);
+				}
 				else
-					ImGuiPropertyWidget::DrawObjectPropertyInner(ValuePropContext, ArrayIndex);
+				{
+					if (PropertyCustomization && PropertyCustomization->GetSortedChildProperties)
+						ImGuiPropertyWidget::DrawObjectPropertyInner(ValuePropContext, ArrayIndex, PropertyCustomization->GetSortedChildProperties(ValuePropContext, ArrayIndex));
+					else
+						ImGuiPropertyWidget::DrawObjectPropertyInner(ValuePropContext, ArrayIndex);
+				}
 			}
 		}
 		else
@@ -987,6 +1012,12 @@ namespace ImGuiPropertyWidgetUtils
 			//	Key Widget : Value Widget
 
 			Context.RowHeight = FMath::Max(ImGuiPropertyWidget::GetDesiredRowHeight(MapProperty->KeyProp), ImGuiPropertyWidget::GetDesiredRowHeight(MapProperty->ValueProp));
+
+			FImGuiPropertyDrawContext KeyPropContext = Context;
+			KeyPropContext.SetInnerProperty(MapProperty->KeyProp, PairPtr, PairPtr_CDO, Context.OwnerPropertyContainer);
+
+			FImGuiPropertyDrawContext ValuePropContext = Context;
+			ValuePropContext.SetInnerProperty(MapProperty->ValueProp, PairPtr, PairPtr_CDO, Context.OwnerPropertyContainer);
 
 			// TODO: better clipping support
 			if (AddInvisibleRow(Context.RowHeight))
@@ -1008,8 +1039,6 @@ namespace ImGuiPropertyWidgetUtils
 				float DesiredRowHeight = ImGuiPropertyWidget::GetDesiredRowHeight(MapProperty->KeyProp);
 				FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - DesiredRowHeight) * 0.5f));
 
-				FImGuiPropertyDrawContext KeyPropContext = Context;
-				KeyPropContext.SetInnerProperty(MapProperty->KeyProp, PairPtr, PairPtr_CDO, Context.OwnerPropertyContainer);
 				ImGuiPropertyWidget::DrawPropertyWidget(KeyPropContext, 0);
 			}
 
@@ -1023,8 +1052,6 @@ namespace ImGuiPropertyWidgetUtils
 				float DesiredRowHeight = ImGuiPropertyWidget::GetDesiredRowHeight(MapProperty->ValueProp);
 				FImGui::OffsetCursorY(FMath::CeilToFloat((Context.RowHeight - DesiredRowHeight) * 0.5f));
 
-				FImGuiPropertyDrawContext ValuePropContext = Context;
-				ValuePropContext.SetInnerProperty(MapProperty->ValueProp, PairPtr, PairPtr_CDO, Context.OwnerPropertyContainer);
 				const float AvailableContentWidth = ImGui::GetColumnWidth() - ImGuiPropertyWidget::ContainerContextMenuButtonWidth;
 				ImGuiPropertyWidget::DrawPropertyWidget(ValuePropContext, 0, AvailableContentWidth);
 				ImGui::EndGroup();
@@ -1038,7 +1065,16 @@ namespace ImGuiPropertyWidgetUtils
 
 			ImGui::TableSetColumnIndex(2);
 			{
-				if (ImGuiPropertyWidget::DrawResetIcon(Context, 0))
+				KeyPropContext.RowHeight = Context.RowHeight;
+				ValuePropContext.RowHeight = Context.RowHeight;
+
+				if (IsPropertyIdentical(KeyPropContext.Property, KeyPropContext.PropertyContainer, KeyPropContext.PropertyContainer_CDO, 0))
+				{
+					if (ImGuiPropertyWidget::DrawResetIcon(ValuePropContext, ArrayIndex))
+					{
+					}
+				}
+				else if (ImGuiPropertyWidget::DrawResetIcon(KeyPropContext, ArrayIndex))
 				{
 				}
 			}
@@ -1161,9 +1197,19 @@ namespace ImGuiPropertyWidgetUtils
 			if (bShowChildProperties)
 			{
 				if (ValueStructProperty)
-					ImGuiPropertyWidget::DrawStructPropertyInner(ValuePropContext, INDEX_NONE);
+				{
+					if (PropertyCustomization && PropertyCustomization->GetSortedChildProperties)
+						ImGuiPropertyWidget::DrawStructPropertyInner(ValuePropContext, INDEX_NONE, PropertyCustomization->GetSortedChildProperties(ValuePropContext, INDEX_NONE));
+					else
+						ImGuiPropertyWidget::DrawStructPropertyInner(ValuePropContext, INDEX_NONE);
+				}
 				else
-					ImGuiPropertyWidget::DrawObjectPropertyInner(ValuePropContext, INDEX_NONE);
+				{
+					if (PropertyCustomization && PropertyCustomization->GetSortedChildProperties)
+						ImGuiPropertyWidget::DrawObjectPropertyInner(ValuePropContext, INDEX_NONE, PropertyCustomization->GetSortedChildProperties(ValuePropContext, INDEX_NONE));
+					else
+						ImGuiPropertyWidget::DrawObjectPropertyInner(ValuePropContext, INDEX_NONE);
+				}
 			}
 		}
 		else
@@ -1446,32 +1492,13 @@ namespace ImGuiPropertyUtils
 		return *ExistingValue;
 	}
 
-	bool TrySetPropertyValueVoidPtr(UObject* Object, const FProperty* Property, void* PropertyContainer, int32 ArrayIndex, const void* Value, const void* OwnerPropertyContainer)
+	bool TrySetPropertyValue(TNonNullPtr<UObject> Object, TNonNullPtr<const FProperty> Property, void* PropertyContainer, int32 ArrayIndex, const void* Value, const void* OwnerPropertyContainer)
 	{
 		if (CanSetPropertyValue(Property, Value, OwnerPropertyContainer))
 		{
 			ImGuiPropertyWidgetUtils::FPropertyEditScope PropertyEditScope{ Object, Property, EPropertyChangeType::ValueSet };
 
 			Property->SetSingleValue_InContainer(PropertyContainer, Value, ArrayIndex);
-
-			return true;
-		}
-		else
-		{
-			ImGuiPropertyWidgetUtils::ShowError_FailedEdit_DuplicateEntry(IsSetProperty(Property->GetOwner<FProperty>()));
-			return false;
-		}
-	}
-
-	template <typename TPropertyType, typename TValueType>
-	bool TrySetPropertyValue(UObject* Object, const TPropertyType* Property, void* PropertyContainer, int32 ArrayIndex, const TValueType& Value, const void* OwnerPropertyContainer)
-	{
-		static_assert(std::is_same_v<typename TPropertyType::TCppType, TValueType>);
-		if (CanSetPropertyValue(Property, &Value, OwnerPropertyContainer))
-		{
-			ImGuiPropertyWidgetUtils::FPropertyEditScope PropertyEditScope{ Object, Property, EPropertyChangeType::ValueSet };
-
-			Property->SetPropertyValue_InContainer(PropertyContainer, Value, ArrayIndex);
 
 			return true;
 		}
@@ -2435,7 +2462,7 @@ namespace ImGuiPropertyWidget
 
 		if (bModified)
 		{
-			bModified = TrySetPropertyValue(Context.Object, NumericProperty, Context.PropertyContainer, ArrayIndex, PropertyValue, Context.OwnerPropertyContainer);
+			bModified = TrySetPropertyValue(Context, ArrayIndex, NumericProperty, PropertyValue);
 		}
 
 		return true;
@@ -2481,7 +2508,7 @@ namespace ImGuiPropertyWidget
 			FAnsiString ValueANSI = FAnsiString(*Value);
 			if ((ValueANSI.Len() + 1) > ScratchData->StringBuffer.Num())
 			{
-				ScratchData->StringBuffer.SetNumZeroed(ValueANSI.Len() * 2);
+				ScratchData->StringBuffer.SetNumZeroed((ValueANSI.Len() + 1) * 2);
 			}
 			FMemory::Memcpy(ScratchData->StringBuffer.GetData(), *ValueANSI, ValueANSI.Len() + 1);
 		}
@@ -2549,11 +2576,11 @@ namespace ImGuiPropertyWidget
 		{
 			if (EnumProperty)
 			{
-				bModified = TrySetPropertyValueVoidPtr(Context.Object, EnumProperty, Context.PropertyContainer, ArrayIndex, &SelectedIndex, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context, ArrayIndex, &SelectedIndex);
 			}
 			else if (ByteProperty)
 			{
-				bModified = TrySetPropertyValueVoidPtr(Context.Object, ByteProperty, Context.PropertyContainer, ArrayIndex, &SelectedIndex, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context, ArrayIndex, &SelectedIndex);
 			}
 		}
 
@@ -2704,11 +2731,11 @@ namespace ImGuiPropertyWidget
 		{
 			if (StrProperty)
 			{
-				bModified = TrySetPropertyValue(Context.Object, StrProperty, Context.PropertyContainer, ArrayIndex, CurrentValue, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context, ArrayIndex, StrProperty, CurrentValue);
 			}
 			else if (NameProperty)
 			{
-				bModified = TrySetPropertyValue(Context.Object, NameProperty, Context.PropertyContainer, ArrayIndex, FName(CurrentValue), Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context, ArrayIndex, NameProperty, FName(CurrentValue));
 			}
 		}
 
@@ -2808,21 +2835,21 @@ namespace ImGuiPropertyWidget
 			if (ObjectProperty)
 			{
 				TObjectPtr<UObject> NewValue = CurrentAsset.LoadSynchronous();
-				bModified = TrySetPropertyValue(Context.Object, ObjectProperty, Context.PropertyContainer, ArrayIndex, NewValue, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context, ArrayIndex, ObjectProperty, NewValue);
 			}
 			else if (SoftObjectProperty)
 			{
-				bModified = TrySetPropertyValue(Context.Object, SoftObjectProperty, Context.PropertyContainer, ArrayIndex, CurrentAsset, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context, ArrayIndex, SoftObjectProperty, CurrentAsset);
 			}
 			else if (WeakObjectProperty)
 			{
 				FWeakObjectPtr NewValue = CurrentAsset.LoadSynchronous();
-				bModified = TrySetPropertyValue(Context.Object, WeakObjectProperty, Context.PropertyContainer, ArrayIndex, NewValue, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context, ArrayIndex, WeakObjectProperty, NewValue);
 			}
 			else if (IsSoftObjectPathProperty(Context.Property))
 			{
 				FSoftObjectPath NewValue = CurrentAsset.ToSoftObjectPath();
-				bModified = TrySetPropertyValueVoidPtr(Context.Object, Context.Property, Context.PropertyContainer, ArrayIndex, &NewValue, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context, ArrayIndex, &NewValue);
 			}
 			else
 				checkNoEntry();
@@ -2962,17 +2989,17 @@ namespace ImGuiPropertyWidget
 			if (ClassProperty)
 			{
 				TObjectPtr<UObject> NewValue = CurrentAsset.LoadSynchronous();
-				bModified = TrySetPropertyValue(Context.Object, ClassProperty, Context.PropertyContainer, ArrayIndex, NewValue, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context, ArrayIndex, ClassProperty, NewValue);
 			}
 			else if (SoftClassProperty)
 			{
-				bModified = TrySetPropertyValue(Context.Object, SoftClassProperty, Context.PropertyContainer, ArrayIndex, CurrentAsset, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context, ArrayIndex, SoftClassProperty, CurrentAsset);
 
 			}
 			else if (bIsSoftClassPathProperty)
 			{
 				FSoftClassPath NewValue = CurrentAsset.ToSoftObjectPath().ToString();
-				bModified = TrySetPropertyValueVoidPtr(Context.Object, Context.Property, Context.PropertyContainer, ArrayIndex, &NewValue, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context, ArrayIndex, &NewValue);
 			}
 			else if (bIsInstancedObjectProperty)
 			{
@@ -2981,7 +3008,7 @@ namespace ImGuiPropertyWidget
 				if (Class)
 				{
 					TObjectPtr<UObject> NewValue = NewObject<UObject>(Context.Object, Class);
-					bModified = TrySetPropertyValue(Context.Object, ObjectProperty, Context.PropertyContainer, ArrayIndex, NewValue, Context.OwnerPropertyContainer);
+					bModified = TrySetPropertyValue(Context, ArrayIndex, ObjectProperty, NewValue);
 				}
 			}
 		}
@@ -3021,7 +3048,7 @@ namespace ImGuiPropertyWidget
 			const FString& PropertyValue = StrProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
 			if (const char* NewValue = DrawStringWidget(Context, ArrayIndex, PropertyValue, ContentRegionAvailWidth))
 			{
-				bModified = TrySetPropertyValue(Context.Object, StrProperty, Context.PropertyContainer, ArrayIndex, FString(NewValue), Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context, ArrayIndex, StrProperty, FString(NewValue));
 			}
 		}
 		else if (const FNameProperty* NameProperty = CastField<FNameProperty>(Property))
@@ -3029,7 +3056,7 @@ namespace ImGuiPropertyWidget
 			FName PropertyValue = NameProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
 			if (const char* NewValue = DrawStringWidget(Context, ArrayIndex, PropertyValue.ToString(), ContentRegionAvailWidth))
 			{
-				bModified = TrySetPropertyValue(Context.Object, NameProperty, Context.PropertyContainer, ArrayIndex, FName(NewValue), Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context, ArrayIndex, NameProperty, FName(NewValue));
 			}
 		}
 		else if (const FTextProperty* TextProperty = CastField<FTextProperty>(Property))
@@ -3037,7 +3064,7 @@ namespace ImGuiPropertyWidget
 			FText PropertyValue = TextProperty->GetPropertyValue_InContainer(Container, ArrayIndex);
 			if (const char* NewValue = DrawStringWidget(Context, ArrayIndex, PropertyValue.ToString(), ContentRegionAvailWidth))
 			{
-				bModified = TrySetPropertyValue(Context.Object, TextProperty, Context.PropertyContainer, ArrayIndex, FText::FromString(NewValue), Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context, ArrayIndex, TextProperty, FText::FromString(NewValue));
 			}
 		}
 		else if (DrawNumericWidget<uint8>(Context, ArrayIndex, bModified, ContentRegionAvailWidth)	||
@@ -3058,7 +3085,7 @@ namespace ImGuiPropertyWidget
 			bModified = FImGui::CheckBox(TickContext, "##Bool", &Value, FImGui::GetCheckBoxStyle());
 			if (bModified)
 			{
-				bModified = TrySetPropertyValue(Context.Object, BoolProperty, Context.PropertyContainer, ArrayIndex, Value, Context.OwnerPropertyContainer);
+				bModified = TrySetPropertyValue(Context, ArrayIndex, BoolProperty, Value);
 			}
 		}
 		else if (DrawClassPicker(Context, ArrayIndex, bModified, ContentRegionAvailWidth))

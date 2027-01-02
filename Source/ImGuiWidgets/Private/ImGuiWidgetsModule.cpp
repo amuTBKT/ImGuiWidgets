@@ -10,7 +10,8 @@
 #include "Styling/SlateStyleMacros.h"
 #include "Styling/SlateStyleRegistry.h"
 
-#include "Widgets/ImGuiMathPropertyCustomization.h"
+#include "Customization/ImGuiMathStructCustomizations.h"
+#include "Customization/ImGuiColorStructCustomizations.h"
 
 class FImGuiStyleSet final : public FSlateStyleSet
 {
@@ -64,7 +65,8 @@ public:
 
 		FSlateStyleRegistry::RegisterSlateStyle(*this);
 
-		ImGuiMathPropertyCustomization::Register();
+		ImGuiMathStructCustomizations::Register();
+		ImGuiColorStructCustomizations::Register();
 	}
 
 	~FImGuiStyleSet()

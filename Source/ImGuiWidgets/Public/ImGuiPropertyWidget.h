@@ -133,36 +133,6 @@ namespace ImGuiPropertyUtils
 		}
 		return false;
 	}
-	FORCEINLINE bool CanSetPropertyValue(TNonNullPtr<const FProperty> Property, const void* NewValue, const void* OwnerPropertyContainer)
-	{
-		if (!OwnerPropertyContainer)
-		{
-			return true;
-		}
-
-		const FSetProperty* OwnerSetProperty = Property->GetOwner<FSetProperty>();
-		const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>();
-		if (OwnerSetProperty || OwnerMapProperty)
-		{
-			if (OwnerSetProperty)
-			{
-				FScriptSetHelper SetHelper(OwnerSetProperty, OwnerPropertyContainer);
-				if (SetHelper.FindElementIndex(NewValue) != INDEX_NONE)
-				{
-					return false;
-				}
-			}
-			if (OwnerMapProperty && Property == OwnerMapProperty->KeyProp)
-			{
-				FScriptMapHelper MapHelper(OwnerMapProperty, OwnerPropertyContainer);
-				if (MapHelper.FindMapIndexWithKey(NewValue) != INDEX_NONE)
-				{
-					return false;
-				}
-			}
-		}
-		return true;
-	}
 	FORCEINLINE bool CanResetProperty(TNonNullPtr<const FProperty> Property, const void* PropertyContainer, const void* PropertyContainer_CDO, const void* OwnerPropertyContainer, int32 ArrayIndex)
 	{
 		// check for hash collisions if property belongs to a container
@@ -250,6 +220,37 @@ namespace ImGuiPropertyUtils
 			Property->ClearValue_InContainer(PropertyContainer, FMath::Max(0, ArrayIndex));
 		}
 	}
+	FORCEINLINE bool CanSetPropertyValue(TNonNullPtr<const FProperty> Property, const void* NewValue, const void* OwnerPropertyContainer)
+	{
+		if (!OwnerPropertyContainer)
+		{
+			return true;
+		}
+
+		const FSetProperty* OwnerSetProperty = Property->GetOwner<FSetProperty>();
+		const FMapProperty* OwnerMapProperty = Property->GetOwner<FMapProperty>();
+		if (OwnerSetProperty || OwnerMapProperty)
+		{
+			if (OwnerSetProperty)
+			{
+				FScriptSetHelper SetHelper(OwnerSetProperty, OwnerPropertyContainer);
+				if (SetHelper.FindElementIndex(NewValue) != INDEX_NONE)
+				{
+					return false;
+				}
+			}
+			if (OwnerMapProperty && Property == OwnerMapProperty->KeyProp)
+			{
+				FScriptMapHelper MapHelper(OwnerMapProperty, OwnerPropertyContainer);
+				if (MapHelper.FindMapIndexWithKey(NewValue) != INDEX_NONE)
+				{
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+	IMGUIWIDGETS_API bool TrySetPropertyValue(TNonNullPtr<UObject> Object, TNonNullPtr<const FProperty> Property, void* PropertyContainer, int32 ArrayIndex, const void* Value, const void* OwnerPropertyContainer);
 }
 
 namespace ImGuiPropertyWidget
@@ -328,12 +329,27 @@ struct FImGuiPropertyTypeCustomization
 	bool  (*CustomHeaderContentFunc)(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, bool bSkipDrawingWidget) = nullptr;
 	void  (*CustomValueContentFunc)(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, float AvailableContentWidth) = nullptr;
 	void  (*CustomRowFunc)(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex) = nullptr;
+
+	TArrayView<const FProperty*> (*GetSortedChildProperties)(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex) = nullptr;
 };
 
 namespace ImGuiPropertyWidget
 {
 	IMGUIWIDGETS_API void  RegisterCustomPropertyTypeLayout(FName PropertyTypeName, FImGuiPropertyTypeCustomization Customization);
 	IMGUIWIDGETS_API void  UnregisterCustomPropertyTypeLayout(FName PropertyTypeName);
+
+	FORCEINLINE bool TrySetPropertyValue(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, const void* Value)
+	{
+		return ImGuiPropertyUtils::TrySetPropertyValue(Context.Object, Context.Property, Context.PropertyContainer, ArrayIndex, Value, Context.OwnerPropertyContainer);
+	}
+
+	template <typename TPropertyType, typename TValueType>
+	FORCEINLINE bool TrySetPropertyValue(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, const TPropertyType* TypedProperty, const TValueType& Value)
+	{
+		check(TypedProperty);
+		static_assert(std::is_same_v<typename TPropertyType::TCppType, TValueType>);
+		return ImGuiPropertyUtils::TrySetPropertyValue(Context.Object, TypedProperty, Context.PropertyContainer, ArrayIndex, &Value, Context.OwnerPropertyContainer);
+	}
 
 	FORCEINLINE const char* GetDefaultPropertyLabel(TNonNullPtr<const FProperty> Property, int32 ArrayIndex)
 	{
@@ -378,6 +394,18 @@ namespace ImGuiPropertyWidget
 			DrawRow(MoveTemp(MemberPropContext), INDEX_NONE);
 		}
 	}
+	FORCEINLINE static void DrawStructPropertyInner(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, TArrayView<const FProperty*> ChildProperties)
+	{
+		const FStructProperty* StructProperty = CastFieldChecked<FStructProperty>(Context.Property);
+		void* StructContainer = StructProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer, ImGuiPropertyUtils::IsStaticArrayProperty(StructProperty) ? ArrayIndex : 0);
+		const void* StructContainer_CDO = !Context.PropertyContainer_CDO ? nullptr : StructProperty->ContainerPtrToValuePtr<void>(Context.PropertyContainer_CDO, ImGuiPropertyUtils::IsStaticArrayProperty(StructProperty) ? ArrayIndex : 0);
+		for (const FProperty* ChildProperty : ChildProperties)
+		{
+			FImGuiPropertyDrawContext MemberPropContext = Context;
+			MemberPropContext.SetInnerProperty(ChildProperty, StructContainer, StructContainer_CDO, Context.PropertyContainer);
+			DrawRow(MoveTemp(MemberPropContext), INDEX_NONE);
+		}
+	}
 
 	FORCEINLINE static void DrawObjectPropertyInner(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex)
 	{
@@ -400,6 +428,30 @@ namespace ImGuiPropertyWidget
 		{
 			FImGuiPropertyDrawContext MemberPropContext = Context;
 			MemberPropContext.SetInnerProperty(*It, Object, Object_CDO, nullptr);
+			DrawRow(MoveTemp(MemberPropContext), INDEX_NONE);
+		}
+	}
+	FORCEINLINE static void DrawObjectPropertyInner(const FImGuiPropertyDrawContext& Context, int32 ArrayIndex, TArrayView<const FProperty*> ChildProperties)
+	{
+		const FObjectPropertyBase* ObjectProperty = CastFieldChecked<FObjectPropertyBase>(Context.Property);
+		UObject* Object = ObjectProperty->GetObjectPropertyValue_InContainer(Context.PropertyContainer, ImGuiPropertyUtils::IsStaticArrayProperty(ObjectProperty) ? ArrayIndex : 0);
+		if (!ensure(Object))
+		{
+			return;
+		}
+
+		const UClass* Class = Object->GetClass();
+
+		const UObject* Object_CDO = !Context.PropertyContainer_CDO ? nullptr : ObjectProperty->GetObjectPropertyValue_InContainer(Context.PropertyContainer_CDO, ImGuiPropertyUtils::IsStaticArrayProperty(ObjectProperty) ? ArrayIndex : 0);
+		if (!Object_CDO || Object_CDO->GetClass() != Class)
+		{
+			Object_CDO = Class->GetDefaultObject();
+		}
+
+		for (const FProperty* ChildProperty : ChildProperties)
+		{
+			FImGuiPropertyDrawContext MemberPropContext = Context;
+			MemberPropContext.SetInnerProperty(ChildProperty, Object, Object_CDO, nullptr);
 			DrawRow(MoveTemp(MemberPropContext), INDEX_NONE);
 		}
 	}
