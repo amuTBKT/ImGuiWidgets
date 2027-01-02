@@ -2366,9 +2366,6 @@ namespace ImGuiPropertyWidget
 	struct FNumericWidgetScratchData
 	{
 		T Value;
-		T StepSize = 1;
-		T MinValue = 0;
-		T MaxValue = 0;
 	};
 
 	template <typename T>
@@ -2393,27 +2390,25 @@ namespace ImGuiPropertyWidget
 		if (ScratchData)
 		{
 			PropertyValue = ScratchData->Value;
-			StepSize = ScratchData->StepSize;
-			MinValue = ScratchData->MinValue;
-			MaxValue = ScratchData->MaxValue;
 		}
 		else
 		{
 			PropertyValue = NumericProperty->GetPropertyValue_InContainer(Context.PropertyContainer, ArrayIndex);
-#if WITH_METADATA
-			const FString& ClampMinString = NumericProperty->GetMetaData(IMGUI_FNAME("ClampMin"));
-			if (!ClampMinString.IsEmpty())
-			{
-				TTypeFromString<T>::FromString(MinValue, *ClampMinString);
-			}
-
-			const FString& ClampMaxString = NumericProperty->GetMetaData(IMGUI_FNAME("ClampMax"));
-			if (!ClampMaxString.IsEmpty())
-			{
-				TTypeFromString<T>::FromString(MaxValue, *ClampMaxString);
-			}
-#endif
 		}
+
+#if WITH_METADATA
+		const FString& ClampMinString = NumericProperty->GetMetaData(IMGUI_FNAME("ClampMin"));
+		if (!ClampMinString.IsEmpty())
+		{
+			TTypeFromString<T>::FromString(MinValue, *ClampMinString);
+		}
+
+		const FString& ClampMaxString = NumericProperty->GetMetaData(IMGUI_FNAME("ClampMax"));
+		if (!ClampMaxString.IsEmpty())
+		{
+			TTypeFromString<T>::FromString(MaxValue, *ClampMaxString);
+		}
+#endif
 
 		// TODO: switch to `SetNextWidgetSize` but not sure how to calculate item width here atm
 		if ((ImGui::GetCurrentContext()->NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) == 0)
@@ -2434,9 +2429,6 @@ namespace ImGuiPropertyWidget
 		{
 			auto WidgetData = Widget->AllocateScratchData<FNumericWidgetScratchData<T>>(ScratchDataKey);
 			WidgetData->Value = PropertyValue;
-			WidgetData->StepSize = StepSize;
-			WidgetData->MinValue = MinValue;
-			WidgetData->MaxValue = MaxValue;
 		}
 		else if (ScratchData)
 		{
